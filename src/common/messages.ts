@@ -182,6 +182,7 @@ export interface SyfSettings {
   maxCacheVideos?: number; // LRU cap for the feedback cache, applied to both videos and channels
   commentScanCap?: number; // "Find in comments": comments loaded per scan before pausing for "Load more"
   commentSearchReplies?: boolean; // "Find in comments": remembered state of the "Replies too" checkbox
+  commentSearchWholeWords?: boolean; // "Find in comments": match complete words instead of substrings
   apiDailyQuota?: number; // your YouTube Data API daily quota (units); for the "used today" gauge
   hideShorts?: boolean; // hide Shorts shelves/cards from feeds
   hideRecommendedPlaylists?: boolean; // hide playlist/Mix cards from YouTube recommendation surfaces
@@ -202,6 +203,7 @@ export const DEFAULT_SETTINGS: SyfSettings = {
   maxCacheVideos: DEFAULT_CACHE_CAP,
   commentScanCap: DEFAULT_SCAN_CAP,
   commentSearchReplies: false,
+  commentSearchWholeWords: false,
   apiDailyQuota: DEFAULT_DAILY_QUOTA,
   hideShorts: false,
   hideMembersOnly: false,

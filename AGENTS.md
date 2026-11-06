@@ -32,6 +32,8 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **Comment query matching (2026-11-06):** `docs/comment-search.md` covers required terms in any order, quoted phrases, `-term`/`-"phrase"` exclusions, and the remembered Whole words checkbox. Filtering/highlighting share Unicode-aware matching; query/mode changes reuse the fresh comment cache. Offline tests cover both browser bundles without computer control.
+
 - **Safari/iPhone/iPad port (2026-11-05, development 0.1.3):** `docs/safari-ios.md` covers builds, mobile adapters, validation, and known gaps. Build 5 is installed on the physical iPhone 17 Pro and 13-inch M4 iPad Pro. TypeScript, 26 offline tests, both bundles, WebKit validation, and signing pass. Seth approved build 4 after trying it; build 5/iPad UI checks remain manual. SSH signing uses optional `loginSession` mode. No computer-control permission was granted.
 - **Safari contrast fix (build 4):** the Safari build appends `src/content/safari-theme.css` to its content stylesheet. Toolbar/disclosure/dialog colors use complete palettes selected by `prefers-color-scheme`, scoped to extension UI. This avoids mobile YouTube's partial desktop CSS variables mixing dark text with a dark fallback background. Unavailable buttons use readable muted text instead of opacity. Palette contrast and bundling checked; Seth approved committing the updated build after trying it on the phone.
 - **Build targets:** Chromium remains `dist/`; `npm run build:safari` produces `dist-safari/`. Safari uses tabs for settings/comments and a foreground My Activity review; it ships no iframe header-stripping rule. Machine/signing/device configuration belongs in ignored `platforms/safari/build.local.json` or `agents_local.md`.
@@ -372,7 +374,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   - **Search pipeline:** the **SW** makes the `googleapis.com` calls (`commentThreads.list`, plus
     `comments.list` when "Replies too" is on) with `settings.apiKey` (`SYF_COMMENTS_PAGE` /
     `SYF_COMMENT_REPLIES`) — key stays out of pages, dodges CORS. The search window drives pagination +
-    client-side substring filtering, **streaming** matches in with live progress (scanned · matches ·
+    client-side query filtering (see `docs/comment-search.md`), **streaming** matches in with live progress (scanned · matches ·
     API calls), **Stop**, and **Load more** (auto-pauses at a **user-configurable** cap
     `settings.commentScanCap`, default **50,000**, range **1,000–200,000** in the options page —
     comments aren't persisted, so it only bounds one scan's time/quota). 1 quota unit
@@ -395,7 +397,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
     drag, bottom-pane frames + signed-in + scrolled-to-comment; screenshots in `test-results/`).
 - **Open / next options:** validate the real delete (small window); more Feature 1 coverage
   (lockupViewModel), Hate end-to-end, aged replay. Possible Feature-3 extras: reuse one search window
-  instead of opening a new one each click, paste a URL to search another video, whole-word/regex
+  instead of opening a new one each click, paste a URL to search another video, regex
   match, remember the divider position.
 
 Dev/test scripts in `scripts/`: recon-feedback, recon-undo, recon-myactivity(2), measure-feedback,
@@ -502,7 +504,7 @@ correct `watch?v=`/`/channel/UC…` links — does not mutate the stored log).
 
 ## Commands
 
-- `npm run test:unit` — offline membership + Safari/mobile DOM/runtime tests, no browser control.
+- `npm run test:unit` — offline comment matching, membership, and Safari/mobile DOM/runtime tests, no browser control.
 - `npm run build:safari` / `npm run watch:safari` — Safari bundle to `dist-safari/`.
 - `npm run safari:check` — native WebKit manifest validation + unsigned iOS build over SSH.
 - `npm run safari:build` / `npm run safari:install` — signed remote build / build + device installation (no app launch). See `docs/safari-ios.md` for local configuration and keychain requirements.

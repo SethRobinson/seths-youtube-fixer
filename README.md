@@ -41,6 +41,11 @@ Turn YouTube's watch-history recording on or off without digging through setting
 
 Search **every** public comment and reply on a video, something YouTube itself won't let you do. Click a match and the **real YouTube page** opens right below it, scrolled to that comment, so you can Like or Reply normally.
 
+Use `AI jobs -crypto` to require both words in any order while excluding `crypto`.
+Put phrases in double quotes, like `"artificial intelligence" jobs -"stock market"`.
+Enable **Whole words** to find `AI` without matching `gain` or `said`; this choice
+is remembered. Re-searching recently cached comments uses no extra API quota.
+
 <p align="center">
   <img src="docs/images/feature-find-comments.png" width="480" alt="Searching every comment on a video" />
   &nbsp;

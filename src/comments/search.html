@@ -83,6 +83,7 @@
         overflow: hidden;
       }
       #cs-controls { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+      .cs-help { font-size: 12px; color: var(--text2); margin-top: 7px; line-height: 1.4; }
       .cs-quota { font-size: 11px; color: var(--text2); margin-top: 7px; }
       .cs-quota a { color: var(--accent); text-decoration: none; }
       .cs-quota a:hover { text-decoration: underline; }
@@ -212,15 +213,17 @@
       <div id="cs-headmain">
         <div id="cs-title">Comments</div>
         <div id="cs-controls">
-          <input id="cs-q" type="text" placeholder="Word or phrase…" autocomplete="off" spellcheck="false" />
+          <input id="cs-q" type="text" placeholder='Search: AI jobs -crypto' aria-label="Search comments" aria-describedby="cs-help" autocomplete="off" spellcheck="false" />
           <select id="cs-order" title="Which comments to scan first">
             <option value="relevance">Top</option>
             <option value="time">Newest</option>
           </select>
+          <label class="cs-check" title="Match AI, (AI), or AI-powered, but not gain or said. No quotes needed; applies when you press Search."><input id="cs-whole-words" type="checkbox" /> Whole words</label>
           <label class="cs-check" title="Also search inside reply threads (slower, uses more API quota)"><input id="cs-replies" type="checkbox" /> Replies too</label>
           <button id="cs-go" class="cs-btn">Search</button>
           <button id="cs-stop" class="cs-btn" style="display: none">Stop</button>
         </div>
+        <div id="cs-help" class="cs-help">All words, any order · &quot;exact phrase&quot; · -word or -&quot;excluded phrase&quot;</div>
         <div id="cs-quota" class="cs-quota"></div>
       </div>
     </header>

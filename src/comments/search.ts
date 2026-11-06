@@ -4,6 +4,7 @@
 // declarativeNetRequest rule), so Like/Reply happen natively. Draggable divider.
 import { SETTINGS_KEY, DEFAULT_SCAN_CAP, MIN_SCAN_CAP, MAX_SCAN_CAP } from '../common/messages';
 import { COMMENT_TABS } from '../common/platform';
+import { createCommentMatcher } from './matching';
 import type { SyfMessage, SyfSettings, CommentsPageResult, RepliesPageResult, CsComment, CsThread, QuotaResult } from '../common/messages';
 
 const params = new URLSearchParams(location.search);
@@ -18,6 +19,7 @@ const placeholder = $('cs-placeholder');
 const qInput = $<HTMLInputElement>('cs-q');
 const orderSel = $<HTMLSelectElement>('cs-order');
 const repliesChk = $<HTMLInputElement>('cs-replies');
+const wholeWordsChk = $<HTMLInputElement>('cs-whole-words');
 const goBtn = $<HTMLButtonElement>('cs-go');
 const stopBtn = $<HTMLButtonElement>('cs-stop');
 const quotaEl = $('cs-quota');
@@ -84,21 +86,14 @@ async function openExternal(url: string): Promise<void> {
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
-function highlight(text: string, term: string): string {
-  if (!term) return esc(text);
-  const lc = text.toLowerCase();
+function highlight(text: string): string {
   let out = '';
   let i = 0;
-  for (;;) {
-    const idx = lc.indexOf(term, i);
-    if (idx < 0) {
-      out += esc(text.slice(i));
-      break;
-    }
-    out += esc(text.slice(i, idx)) + '<mark class="cs-hl">' + esc(text.slice(idx, idx + term.length)) + '</mark>';
-    i = idx + term.length;
+  for (const { start, end } of matcher.ranges(text)) {
+    out += esc(text.slice(i, start)) + '<mark class="cs-hl">' + esc(text.slice(start, end)) + '</mark>';
+    i = end;
   }
-  return out;
+  return out + esc(text.slice(i));
 }
 function ago(iso: string): string {
   const t = Date.parse(iso);
@@ -153,6 +148,7 @@ chrome.storage.local.get(SETTINGS_KEY).then((o) => {
   const v = s?.commentScanCap;
   if (typeof v === 'number' && Number.isFinite(v)) scanCap = Math.min(Math.max(v, MIN_SCAN_CAP), MAX_SCAN_CAP);
   if (typeof s?.commentSearchReplies === 'boolean') repliesChk.checked = s.commentSearchReplies; // restore the remembered toggle
+  if (typeof s?.commentSearchWholeWords === 'boolean') wholeWordsChk.checked = s.commentSearchWholeWords;
 });
 const FRESH_MS = 5 * 60 * 1000;
 
@@ -168,19 +164,21 @@ interface Store {
   threadsMore: number; // threads with unscanned extra replies (when !includeReplies)
 }
 let store: Store | null = null;
-let term = ''; // current lowercased search term
+let term = ''; // current search term (case is preserved for display)
+let matcher = createCommentMatcher('');
 let matched = 0; // matches rendered for the current term
 let stop = false;
 let busy = false;
 
 function termMatch(text: string): boolean {
-  return !!term && text.toLowerCase().includes(term);
+  return matcher.test(text);
 }
 function renderThread(th: CsThread): void {
   const hits: CsComment[] = [];
   if (termMatch(th.top.text)) hits.push(th.top);
   for (const r of th.replies) if (termMatch(r.text)) hits.push(r);
   if (!hits.length) return;
+  if (!matched) listEl.querySelector('.cs-empty')?.remove();
   matched += hits.length;
   for (const h of hits) listEl.appendChild(row(th, h));
 }
@@ -199,7 +197,7 @@ function row(thread: CsThread, c: CsComment): HTMLElement {
   el.innerHTML = `${avatar}
     <div class="cs-main">
       <div class="cs-meta"><span class="cs-author">${esc(c.author)}</span><span>${esc(ago(c.publishedAt))}</span><span>👍 ${num(c.likeCount)}</span>${context}</div>
-      <div class="cs-text">${highlight(c.text, term)}</div>
+      <div class="cs-text">${highlight(c.text)}</div>
     </div>
     <button class="cs-open" title="Open this comment in a ${COMMENT_TABS ? 'YouTube tab' : 'separate window'}">↗</button>`;
   el.addEventListener('click', () => showBelow(c.id, el));
@@ -238,7 +236,14 @@ async function startSearch(): Promise<void> {
     qInput.focus();
     return;
   }
-  term = raw.toLowerCase();
+  try {
+    matcher = createCommentMatcher(raw, wholeWordsChk.checked);
+  } catch (error) {
+    setStatus(`<span class="cs-err">${esc(error instanceof Error ? error.message : 'Check your search terms.')}</span>`, false);
+    qInput.focus();
+    return;
+  }
+  term = raw;
   matched = 0;
   stop = false;
   listEl.innerHTML = '';
@@ -407,6 +412,13 @@ stopBtn.addEventListener('click', () => {
 repliesChk.addEventListener('change', () => {
   void chrome.runtime
     .sendMessage({ type: 'SYF_PATCH_SETTINGS', patch: { commentSearchReplies: repliesChk.checked } } as SyfMessage)
+    .catch(() => {});
+});
+// This only changes local matching on the next Search; it never invalidates the
+// comment cache or changes the mode midway through a running scan.
+wholeWordsChk.addEventListener('change', () => {
+  void chrome.runtime
+    .sendMessage({ type: 'SYF_PATCH_SETTINGS', patch: { commentSearchWholeWords: wholeWordsChk.checked } } as SyfMessage)
     .catch(() => {});
 });
 qInput.focus();
