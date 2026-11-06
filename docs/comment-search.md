@@ -36,15 +36,15 @@ The shared Chromium/Safari search page supports these case-insensitive queries:
 
 | Query | Matches |
 | --- | --- |
-| `AI` | One search term |
-| `AI jobs` | Both terms anywhere in the same comment, in either order |
-| `AI jobs -crypto` | Both required terms, excluding comments containing crypto |
-| `"artificial intelligence" jobs` | The exact phrase plus jobs anywhere |
-| `AI -"stock market"` | AI, excluding the exact phrase stock market |
-| `-crypto` | Any scanned comment without crypto |
+| `garden` | One search term |
+| `garden flowers` | Both terms anywhere in the same comment, in either order |
+| `garden flowers -roses` | Both required terms, excluding comments containing roses |
+| `"vegetable garden" flowers` | The exact phrase plus flowers anywhere |
+| `garden -"garden center"` | Garden, excluding the exact phrase garden center |
+| `-roses` | Any scanned comment without roses |
 
-Enable **Whole words** to match `AI`, `(AI)`, and `AI-powered` without matching
-`gain`, `said`, or `OpenAI`. It applies to required and excluded terms. For a
+Enable **Whole words** to match `rose`, `(rose)`, and `rose-scented` without matching
+`prose` or `roses`. It applies to required and excluded terms. For a
 phrase, the boundaries surround the entire phrase. Unicode letters, combining
 marks, numbers, connector punctuation (including underscore), and join controls
 belong to words. Other punctuation, whitespace, and text edges are boundaries.

@@ -547,6 +547,7 @@ is unchanged). If `.test-profile/` is ever wiped, re-run `npm run setup` and Loa
 
 ## Conventions & rules
 
+- Use neutral, everyday examples in user-facing help and placeholder text (for example, `garden flowers -roses`).
 - TypeScript, strict. esbuild bundles each entry as IIFE (content scripts can't be ESM).
 - No telemetry, no third-party servers; all data stays local. Never store Google
   cookies/session tokens/credentials. Never fabricate YouTube feedback. These are product
