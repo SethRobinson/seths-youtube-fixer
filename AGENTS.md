@@ -32,6 +32,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **README screenshots (2026-11-06):** refreshed toolbar, search results, live comment, and new Search tips images using `scripts/capture-readme.mjs` with Seth's explicit browser-control permission. Capture also exposed hidden duplicate highlighted comments; `embed.ts` now scrolls only to a rendered match. See `docs/comment-search.md` for live verification and capture workflow.
 - **Comment-search launch (2026-11-06):** `docs/comment-search.md` covers the immediate window open, visible failures/timeouts, queued-request expiry, and serialized iframe readiness. The reported Info-triggered recovery remains unconfirmed live; offline tests cover stalled APIs and open/close races.
 - **Comment query matching (2026-11-06):** `docs/comment-search.md` covers required terms in any order, quoted phrases, exclusions, and the remembered Whole words checkbox; the **? Search tips** popover explains them beside the search field. Filtering/highlighting share Unicode-aware matching and reuse the fresh comment cache. Offline tests cover both browser bundles without computer control.
 
@@ -507,6 +508,7 @@ correct `watch?v=`/`/channel/UC…` links — does not mutate the stored log).
 ## Commands
 
 - `npm run test:unit` — offline comment matching, membership, and Safari/mobile DOM/runtime tests, no browser control.
+- `node scripts/capture-readme.mjs --allow-browser-control` — requires explicit browser-control permission for the run; captures four current UI images into `test-results/readme-shots/` for review before copying to `docs/images/`. Uses the dedicated test profile and real public comments; restores Whole words and performs no feedback/history actions. The older `release-shots.mjs` also clears feedback data and applies/undoes feedback, so do not use it for a screenshot-only request.
 - `npm run build:safari` / `npm run watch:safari` — Safari bundle to `dist-safari/`.
 - `npm run safari:check` — native WebKit manifest validation + unsigned iOS build over SSH.
 - `npm run safari:build` / `npm run safari:install` — signed remote build / build + device installation (no app launch). See `docs/safari-ios.md` for local configuration and keychain requirements.

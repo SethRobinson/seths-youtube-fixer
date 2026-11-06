@@ -11,8 +11,9 @@ async function compile(entry) {
     define: { __SYF_SAFARI__: 'false', __SYF_DEV__: 'false' }, logLevel: 'silent' });
   return result.outputFiles[0].text;
 }
-const [worker, content, search] = await Promise.all([
+const [worker, content, search, embed] = await Promise.all([
   'src/background/service-worker.ts', 'src/content/youtube.ts', 'src/comments/search.ts',
+  'src/content/embed.ts',
 ].map(compile));
 const html = await readFile('src/comments/search.html', 'utf8');
 const settle = () => new Promise(setImmediate);
@@ -59,6 +60,19 @@ function backgroundRuntime(update = async () => {}, create = async () => {}) {
 const openMessage = { type: 'SYF_OPEN_COMMENT_SEARCH', videoId: 'abcdefghijk' };
 const frameMessage = { type: 'SYF_PREPARE_COMMENT_FRAME' };
 const searchUrl = 'chrome-extension://test/comments/search.html?v=abcdefghijk';
+
+test('embedded scrolling skips hidden duplicates of the highlighted comment', () => {
+  const { document } = parseHTML('<html><body><div id="comments"><ytd-comment-view-model linked id="hidden-copy"></ytd-comment-view-model><ytd-comment-view-model linked id="visible-copy"></ytd-comment-view-model></div></body></html>');
+  const scrolled = [];
+  for (const id of ['hidden-copy', 'visible-copy']) {
+    const element = document.getElementById(id);
+    element.getBoundingClientRect = () => ({ width: id === 'visible-copy' ? 900 : 0, height: id === 'visible-copy' ? 104 : 0 });
+    element.scrollIntoView = () => scrolled.push(id);
+  }
+  vm.runInNewContext(embed, { document, window: { top: {}, self: {}, name: 'syf-embed' },
+    location: { search: '?lc=fixture-comment' }, setInterval() {}, clearInterval() {} });
+  assert.deepEqual(scrolled, ['visible-copy']);
+});
 
 test('search opens and acknowledges while startup iframe-rule setup is stalled', { timeout: 2000 }, async () => {
   const slow = deferred();

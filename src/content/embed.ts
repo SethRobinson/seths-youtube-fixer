@@ -31,9 +31,14 @@ if (window.top !== window.self && window.name === 'syf-embed') {
       // YouTube marks the &lc= deep-linked comment with a `linked` attribute on the
       // ytd-comment-view-model (the one shown under the "Highlighted comment/reply" header).
       // (`[highlighted]` is an older marker, kept as a fallback.)
-      const linked = document.querySelector(
+      const linked = Array.from(document.querySelectorAll<HTMLElement>(
         'ytd-comment-view-model[linked], ytd-comment-thread-renderer[linked], #comments [highlighted]'
-      ) as HTMLElement | null;
+      )).find((element) => {
+        // YouTube can keep a hidden duplicate before the rendered comment.
+        // Scrolling that zero-size node does nothing, so keep looking.
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
       if (linked) {
         linked.scrollIntoView({ block: 'center' });
         revealed = true; // found and centered the exact comment — done

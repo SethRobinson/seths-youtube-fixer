@@ -81,7 +81,30 @@ Opening regressions live in `scripts/test-comment-opening-unit.mjs`: stalled rul
 setup, open/close races, rejected and expired requests, repeated clicks, context
 loss, timeouts, and safe iframe navigation. All tests use mocked extension APIs.
 
-Verified on 2026-11-06: TypeScript, all 47 offline tests (13 for comment matching,
-8 for opening), and both Chromium/Safari bundles pass. Live browser/device
-appearance has not been checked for these changes; the rebuilt Safari bundle
-has not been installed.
+Verified on 2026-11-06: TypeScript, all 48 offline tests (13 for comment matching,
+9 for opening/embedded scrolling), and both Chromium/Safari bundles pass. The
+rebuilt Safari bundle has not been installed or checked on a device.
+
+## Screenshot refresh and live verification
+
+With Seth's explicit browser-control permission, the dedicated Chromium test
+profile was used to refresh the four README images: toolbar, complete search,
+Search tips, and the matching real YouTube comment in the bottom pane. The
+`game` query with Whole words and Replies too completed: 214 matches, 2,478
+comments/replies scanned, 54 API calls. The help screenshot uses neutral gardening
+examples. The previous Whole words preference was restored after capture.
+
+YouTube exposed two `[linked]` copies of the highlighted comment: the first had
+a zero-size rectangle, while the later one was rendered. `embed.ts` now chooses
+a rendered match before scrolling; an offline regression covers this duplicate
+case. Capture waits for a visible marker too. The first capture's black pane did
+not recur in the final run; its cause was not established. The earlier
+Info-triggered launch report also remains unconfirmed.
+
+For future refreshes, build Chromium, obtain explicit browser-control permission
+for that run, and execute `node scripts/capture-readme.mjs --allow-browser-control`.
+Review all four images in `test-results/readme-shots/` before copying them into
+`docs/images/`. The script uses the existing test-profile API key, closes only its
+own capture pages, and performs no feedback actions, log clearing, or history
+deletion. The older `release-shots.mjs` also performs feedback validation and must
+not be used for a screenshot-only request.

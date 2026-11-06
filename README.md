@@ -52,6 +52,10 @@ is remembered. Re-searching recently cached comments uses no extra API quota.
   <img src="docs/images/feature-comments-live.png" width="430" alt="Clicking a match opens the real comment below" />
 </p>
 
+<p align="center">
+  <img src="docs/images/feature-search-tips.png" width="600" alt="Search tips explaining required words, quoted phrases, exclusions, and whole-word matching" />
+</p>
+
 ### Hide Shorts
 
 A single toggle hides Shorts shelves, cards, and the sidebar link across YouTube.
