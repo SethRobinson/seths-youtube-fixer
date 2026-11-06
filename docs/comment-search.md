@@ -1,5 +1,11 @@
 # Comment search matching
 
+The **? Search tips** button beside the search field opens a help bubble with
+examples for required words, exclusions, quoted phrases, and Whole words. It
+uses the native HTML popover, with a Close button, outside-click/Escape dismissal,
+keyboard/touch access, light/dark colors, and a scrollable panel for small screens.
+The short syntax reminder below the controls remains visible.
+
 The shared Chromium/Safari search page supports these case-insensitive queries:
 
 | Query | Matches |
