@@ -32,6 +32,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **Comment-search launch (2026-11-06):** `docs/comment-search.md` covers the immediate window open, visible failures/timeouts, queued-request expiry, and serialized iframe readiness. The reported Info-triggered recovery remains unconfirmed live; offline tests cover stalled APIs and open/close races.
 - **Comment query matching (2026-11-06):** `docs/comment-search.md` covers required terms in any order, quoted phrases, exclusions, and the remembered Whole words checkbox; the **? Search tips** popover explains them beside the search field. Filtering/highlighting share Unicode-aware matching and reuse the fresh comment cache. Offline tests cover both browser bundles without computer control.
 
 - **Safari/iPhone/iPad port (2026-11-05, development 0.1.3):** `docs/safari-ios.md` covers builds, mobile adapters, validation, and known gaps. Build 5 is installed on the physical iPhone 17 Pro and 13-inch M4 iPad Pro. TypeScript, 26 offline tests, both bundles, WebKit validation, and signing pass. Seth approved build 4 after trying it; build 5/iPad UI checks remain manual. SSH signing uses optional `loginSession` mode. No computer-control permission was granted.
@@ -209,9 +210,9 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   `scripts/release-shots.mjs`):**
   1. **iframe header-strip rule is now DYNAMIC.** `syf_iframe` ships `enabled:false`; the SW
      enables it **only while a `comments/search.html` window is open** and disables it on close
-     (`setIframeRuleset`/`syncIframeRuleset`, keyed to a search tab existing; self-heals on SW
-     wake). Enabling is done directly in the `SYF_OPEN_COMMENT_SEARCH` handler (relying on the
-     tab-presence sync to ENABLE races the just-created tab's URL — it only DISABLES). Verified:
+     (`scheduleIframeSync`/`syncIframeRuleset`, keyed to a search tab existing; self-heals on SW
+     wake). As of 2026-11-06, launch no longer waits for this setup; serialized tab-presence
+     reconciliation includes pending URLs, and the search page waits for readiness before framing. Verified in the original live check:
      rulesets `[]`→`["syf_iframe"]`→`[]` across open/close, bottom pane still frames the real page.
   2. **Authenticated feedback submission moved OUT of the MAIN-world bridge into the isolated
      world** (`youtube.ts`): it reads `SAPISID` from `document.cookie` and gets the page's public
@@ -287,9 +288,9 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
     carry the live `X-Goog-AuthUser`. The "first open tab" relay target itself is still naive.)
   - **(Feature 3) declarativeNetRequest strips `X-Frame-Options`/CSP** on framed
     `https://www.youtube.com/watch` sub_frames so the comment-search window can embed the real page.
-    Scoped to watch pages (not `/embed/`), but it's global while installed: any site could now frame a
-    YouTube *watch* page (clickjacking the user's logged-in session there). Tighter options for later:
-    make the rule **dynamic** (enable only while a search window is open), or nonce/initiator-gate it.
+    Scoped to watch pages (not `/embed/`) and enabled only while a search window is open, but
+    during that window any site could frame a YouTube *watch* page (clickjacking the user's
+    logged-in session there). A tighter option for later is nonce/initiator-gating.
     The framed page runs the user's real authenticated session — fine for this single-user tool.
 - **Feature 2 — Forget recent (scan + UI DONE; real RPC delete VALIDATED 2026-06-17):**
   - `src/content/myactivity.ts` runs on myactivity.google.com: it anchors each item on its delete
@@ -362,7 +363,8 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   - **Framing YouTube (the linchpin):** YouTube blocks being framed (`X-Frame-Options` / CSP
     `frame-ancestors`). A **`declarativeNetRequest`** static ruleset (`rules/iframe-rules.json`,
     permission `declarativeNetRequest`) **removes `x-frame-options` + `content-security-policy`** on
-    **`sub_frame` loads of `https://www.youtube.com/watch`** (scoped to framed watch pages — `/embed/`
+    **`sub_frame` loads of `https://www.youtube.com/watch`**, only while a search tab exists
+    (scoped to framed watch pages — `/embed/`
     on other sites is untouched). Proven: the framed page renders fully + **stays signed in** (3p
     cookies OK in this profile). No JS framebust observed.
   - **`content/embed.ts`** (content script, `all_frames:true`, only acts when `window.name ===

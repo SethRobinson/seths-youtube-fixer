@@ -32,9 +32,9 @@ import { IS_SAFARI, COMMENT_TABS, openCommentSearch } from '../common/platform';
 
 chrome.runtime.onInstalled.addListener((details) => {
   console.log('[SYF] installed:', details.reason);
-  void syncIframeRuleset();
+  scheduleIframeSync();
 });
-chrome.runtime.onStartup.addListener(() => void syncIframeRuleset());
+chrome.runtime.onStartup.addListener(() => scheduleIframeSync());
 
 // The static ruleset `syf_iframe` (rules/iframe-rules.json) strips X-Frame-Options/CSP so
 // the comment-search window can frame the real watch page. That's a powerful, global change,
@@ -43,28 +43,32 @@ chrome.runtime.onStartup.addListener(() => void syncIframeRuleset());
 // you're searching comments." We derive the desired state from whether any comments/search.html
 // tab exists, so it self-heals across the ephemeral SW's restarts (the enabled-state persists).
 const SEARCH_PAGE_PREFIX = chrome.runtime.getURL('comments/search.html');
-async function setIframeRuleset(on: boolean): Promise<void> {
-  if (COMMENT_TABS) return;
-  try {
-    await chrome.declarativeNetRequest.updateEnabledRulesets(
-      on ? { enableRulesetIds: ['syf_iframe'] } : { disableRulesetIds: ['syf_iframe'] }
-    );
-  } catch (e) {
-    console.error('[SYF] setIframeRuleset failed', e);
-  }
+let iframeSync: Promise<boolean> = Promise.resolve(false);
+let iframeEnabled: boolean | undefined;
+// Serialize both the tab query and the update. A slow startup/close snapshot must
+// not disable the rules after a newly opened search has enabled them. Include
+// pendingUrl while its extension page is still loading.
+function syncIframeRuleset(): Promise<boolean> {
+  if (COMMENT_TABS) return Promise.resolve(false);
+  const sync = iframeSync.then(async () => {
+    const tabs = await chrome.tabs.query({});
+    const on = tabs.some((t) => [t.url, t.pendingUrl].some((url) =>
+      url === SEARCH_PAGE_PREFIX || url?.startsWith(SEARCH_PAGE_PREFIX + '?')));
+    if (iframeEnabled !== on) {
+      await chrome.declarativeNetRequest.updateEnabledRulesets(
+        on ? { enableRulesetIds: ['syf_iframe'] } : { disableRulesetIds: ['syf_iframe'] }
+      );
+      iframeEnabled = on;
+    }
+    return on;
+  });
+  iframeSync = sync.catch((error) => { console.error('[SYF] iframe setup failed', error); return false; });
+  return sync;
 }
-// Reconcile from ground truth: the rule should be enabled iff a comments/search.html tab is
-// open. Used to turn it back OFF when the window closes and to self-heal on SW wake. (Enabling
-// on open is done directly in the SYF_OPEN_COMMENT_SEARCH handler — relying on this to ENABLE
-// would race the just-created tab before its URL is queryable.)
-async function syncIframeRuleset(): Promise<void> {
-  if (COMMENT_TABS) return;
-  const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
-  await setIframeRuleset(tabs.some((t) => t.url?.startsWith(SEARCH_PAGE_PREFIX)));
-}
-chrome.windows?.onRemoved?.addListener(() => void syncIframeRuleset());
-chrome.tabs.onRemoved.addListener(() => void syncIframeRuleset());
-void syncIframeRuleset(); // reconcile whenever the SW wakes
+function scheduleIframeSync(): void { void syncIframeRuleset().catch(() => {}); }
+chrome.windows?.onRemoved?.addListener(() => scheduleIframeSync());
+chrome.tabs.onRemoved.addListener(() => scheduleIframeSync());
+scheduleIframeSync(); // reconcile whenever the SW wakes
 
 // MV3 SWs are ephemeral; flush any pending throttled cache write before suspension.
 // Best-effort (async may not finish) — a lost write is ≤ one throttle window of
@@ -852,16 +856,32 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
       return true;
 
     case 'SYF_OPEN_COMMENT_SEARCH': {
+      if (msg.expiresAt !== undefined && (!Number.isFinite(msg.expiresAt) || Date.now() >= msg.expiresAt)) {
+        sendResponse({ ok: false, error: 'The open request expired. Please click Find in comments again.' });
+        return false;
+      }
       const u =
         chrome.runtime.getURL('comments/search.html') +
         `?v=${encodeURIComponent(msg.videoId)}&title=${encodeURIComponent(msg.title || '')}`;
-      // A normal browser window (title bar + chrome), modestly sized — not a big popup.
-      // Enable the header-strip ruleset now so the bottom pane can frame the real watch page;
-      // syncIframeRuleset (on window/tab close) turns it back off when no search tab remains.
-      setIframeRuleset(!COMMENT_TABS).then(() => openCommentSearch(u))
-        .then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: String(e) }));
+      // Open immediately: iframe rule setup must not delay window creation.
+      // The search page waits for readiness before navigating its frame.
+      openCommentSearch(u).then(() => {
+        sendResponse({ ok: true });
+        scheduleIframeSync();
+      }, (e) => {
+        console.error('[SYF] open comment search failed', e);
+        sendResponse({ ok: false, error: 'Could not open the comment search window. Please try again.' });
+      });
       return true;
     }
+
+    case 'SYF_PREPARE_COMMENT_FRAME':
+      if (sender.url !== SEARCH_PAGE_PREFIX && !sender.url?.startsWith(SEARCH_PAGE_PREFIX + '?')) return false;
+      syncIframeRuleset().then(
+        (ready) => sendResponse({ ok: ready, error: ready ? undefined : 'The comment search tab is no longer open.' }),
+        () => sendResponse({ ok: false, error: 'Could not prepare the embedded YouTube page.' })
+      );
+      return true;
 
     case 'SYF_COMMENTS_PAGE':
       fetchCommentsPage(msg.videoId, msg.pageToken, msg.order === 'time' ? 'time' : 'relevance').then(sendResponse);

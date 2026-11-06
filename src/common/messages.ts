@@ -41,7 +41,8 @@ export type SyfMessage =
   | { type: 'SYF_PATCH_SETTINGS'; patch: Partial<SyfSettings> }
   | { type: 'SYF_ADD_MEMBER_EXCEPTION'; input: string }
   | { type: 'SYF_REMOVE_MEMBER_EXCEPTION'; channelId: string }
-  | { type: 'SYF_OPEN_COMMENT_SEARCH'; videoId: string; title?: string }
+  | { type: 'SYF_OPEN_COMMENT_SEARCH'; videoId: string; title?: string; expiresAt?: number }
+  | { type: 'SYF_PREPARE_COMMENT_FRAME' }
   | { type: 'SYF_COMMENTS_PAGE'; videoId: string; pageToken?: string; order?: 'relevance' | 'time' }
   | { type: 'SYF_COMMENT_REPLIES'; parentId: string; pageToken?: string }
   | { type: 'SYF_GET_QUOTA' }

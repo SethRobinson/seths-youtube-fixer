@@ -5,6 +5,7 @@
 import { SETTINGS_KEY, DEFAULT_SCAN_CAP, MIN_SCAN_CAP, MAX_SCAN_CAP } from '../common/messages';
 import { COMMENT_TABS } from '../common/platform';
 import { createCommentMatcher } from './matching';
+import { withTimeout } from '../common/async';
 import type { SyfMessage, SyfSettings, CommentsPageResult, RepliesPageResult, CsComment, CsThread, QuotaResult } from '../common/messages';
 
 const params = new URLSearchParams(location.search);
@@ -124,14 +125,30 @@ function deepLink(commentId: string): string {
 
 // --- bottom pane ---
 let selectedRow: HTMLElement | null = null;
-function showBelow(commentId: string, row: HTMLElement): void {
+let frameSelection = 0;
+async function showBelow(commentId: string, row: HTMLElement): Promise<void> {
+  const selection = ++frameSelection;
   selectedRow?.classList.remove('cs-row-sel');
   selectedRow = row;
   row.classList.add('cs-row-sel');
   if (COMMENT_TABS) { void openExternal(deepLink(commentId)).catch(() => setStatus('Could not open YouTube. Try again.', false)); return; }
-  placeholder.style.display = 'none';
-  frame.style.display = 'block';
-  frame.src = deepLink(commentId);
+  frame.style.display = 'none';
+  placeholder.style.display = 'flex';
+  placeholder.textContent = 'Opening the YouTube comment…';
+  try {
+    const response = await withTimeout(
+      chrome.runtime.sendMessage({ type: 'SYF_PREPARE_COMMENT_FRAME' } as SyfMessage),
+      10_000, 'The embedded page setup did not respond.'
+    );
+    if (!response?.ok) throw new Error('The embedded page is unavailable.');
+    if (selection !== frameSelection) return; // a newer click owns the bottom pane
+    placeholder.style.display = 'none';
+    frame.style.display = 'block';
+    frame.src = deepLink(commentId);
+  } catch {
+    if (selection !== frameSelection) return;
+    placeholder.textContent = 'Could not open the embedded YouTube page. Click the comment again to retry, or use its ↗ button to open it in a separate window.';
+  }
 }
 
 // --- search state ---
@@ -200,7 +217,7 @@ function row(thread: CsThread, c: CsComment): HTMLElement {
       <div class="cs-text">${highlight(c.text)}</div>
     </div>
     <button class="cs-open" title="Open this comment in a ${COMMENT_TABS ? 'YouTube tab' : 'separate window'}">↗</button>`;
-  el.addEventListener('click', () => showBelow(c.id, el));
+  el.addEventListener('click', () => void showBelow(c.id, el));
   el.querySelector('.cs-open')!.addEventListener('click', (e) => {
     e.stopPropagation();
     void openExternal(deepLink(c.id));

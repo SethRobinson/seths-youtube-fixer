@@ -211,8 +211,19 @@ test('phone toolbar opens settings in a tab and submits/undoes only through isol
     requestAnimationFrame: (fn) => frames.push(fn), setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     fetch: async (url, init) => { requests.push({ url, init }); return { ok: true, status: 200, json: async () => ({ feedbackResponses: [{ isProcessed: true }] }) }; },
   });
-  const settle = async () => { for (let i = 0; i < 12; i++) { while (frames.length) frames.shift()(); await new Promise(setImmediate); } };
-  await settle();
+  // WebCrypto uses a real worker thread. A fixed number of setImmediate turns
+  // can finish before its digest when the test files run concurrently.
+  const settle = async (ready) => {
+    const deadline = Date.now() + 2000;
+    do {
+      while (frames.length) frames.shift()();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (ready()) return;
+    } while (Date.now() < deadline);
+    assert.fail('Toolbar did not reach the expected state');
+  };
+  const buttonState = () => document.querySelector('[data-action="nah"]')?.dataset.state;
+  await settle(() => buttonState() === 'ready');
   assert.equal(document.querySelectorAll('#syf-bar').length, 1);
   assert.equal(document.querySelectorAll('.syf-more-actions button').length, 5);
   document.querySelector('[data-action="info"]').click();
@@ -222,7 +233,7 @@ test('phone toolbar opens settings in a tab and submits/undoes only through isol
     apiKey: 'public-key', context: { client: { clientName: 'MWEB' } }, clientName: 2, clientVersion: 'test', authUser: '2' } });
   assert.equal(requests.length, 0, 'page messages cannot trigger an authenticated write');
   document.querySelector('[data-action="nah"]').click();
-  await settle();
+  await settle(() => buttonState() === 'sent');
   assert.equal(requests.length, 1);
   assert.ok(requests[0].url.startsWith('https://m.youtube.com/youtubei/'));
   assert.equal(requests[0].init.headers['X-Origin'], 'https://m.youtube.com');
@@ -230,13 +241,13 @@ test('phone toolbar opens settings in a tab and submits/undoes only through isol
   assert.equal(JSON.parse(requests[0].init.body).feedbackTokens[0], 'captured');
   assert.equal(document.querySelector('[data-action="nah"]').dataset.state, 'sent');
   document.querySelector('[data-action="nah"]').click();
-  await settle();
+  await settle(() => buttonState() === 'ready');
   assert.equal(requests.length, 2);
   assert.equal(JSON.parse(requests[1].init.body).feedbackTokens[0], 'undo-captured');
   assert.equal(document.querySelector('[data-action="nah"]').dataset.state, 'ready');
   document.cookie = '';
   document.querySelector('[data-action="nah"]').click();
-  await settle();
+  await settle(() => buttonState() === 'error');
   assert.equal(requests.length, 2, 'signed-out pages cannot submit previously cached feedback');
 });
 

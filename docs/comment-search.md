@@ -6,6 +6,32 @@ uses the native HTML popover, with a Close button, outside-click/Escape dismissa
 keyboard/touch access, light/dark colors, and a scrollable panel for small screens.
 The short syntax reminder below the controls remains visible.
 
+## Opening the search window
+
+The watch-page button shows **Opening…** while awaiting the background response
+and ignores repeat clicks until that response or a ten-second timeout. Failures
+are shown in a toast and logged with `[SYF] comment search open failed`. An
+invalidated extension context prompts a YouTube page reload. Requests include a
+deadline so a message delivered after the UI times out cannot launch a late
+window. Browser window creation, once started, cannot be canceled by that deadline.
+
+The worker opens the search immediately, independently of iframe header-rule
+setup. Rule reconciliation serializes its tab query and update, includes pending
+search URLs, and enables the rule only while a search tab exists. Before loading
+a selected comment in the bottom pane, the search page requests
+`SYF_PREPARE_COMMENT_FRAME`; only the extension's search page can use that request.
+On setup failure/timeout, the pane offers a retry or the row's external-window
+button. A late response for an older selection cannot replace the current one.
+Safari still opens comments in a tab without using iframe rules.
+
+On 2026-11-06 Seth reported that the button appeared inert until Info was opened;
+only one search window appeared. The exact live trigger is **unconfirmed**.
+Code inspection found a blocking iframe-rule dependency and silently ignored
+launch failures. Offline tests reproduce stalled/failed browser APIs and verify
+the behavior above; they do not reproduce the browser-specific Info interaction.
+
+## Query syntax
+
 The shared Chromium/Safari search page supports these case-insensitive queries:
 
 | Query | Matches |
@@ -51,6 +77,11 @@ saved preferences, individual replies, cached re-search, and pagination in a DOM
 fixture. Both Chromium and Safari bundles run in mocked extension runtimes;
 no browser, account, or desktop control is used.
 
-Verified on 2026-11-06: TypeScript, all 39 offline tests (13 for comment matching),
-and both Chromium/Safari bundles pass. Live browser/device appearance has not
-been checked for this change; the rebuilt Safari bundle has not been installed.
+Opening regressions live in `scripts/test-comment-opening-unit.mjs`: stalled rule
+setup, open/close races, rejected and expired requests, repeated clicks, context
+loss, timeouts, and safe iframe navigation. All tests use mocked extension APIs.
+
+Verified on 2026-11-06: TypeScript, all 47 offline tests (13 for comment matching,
+8 for opening), and both Chromium/Safari bundles pass. Live browser/device
+appearance has not been checked for these changes; the rebuilt Safari bundle
+has not been installed.

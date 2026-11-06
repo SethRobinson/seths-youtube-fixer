@@ -13,6 +13,7 @@ import { isVideoId, membersOnlyCss, MEMBER_VIDEO_CAP, type MemberVideoState } fr
 import { isChannelId } from '../common/channel-exceptions';
 import { IS_SAFARI, youtubeOrigin } from '../common/platform';
 import { HOME_CHIP_SELECTOR, isMobileYouTube, watchMount, playerHost } from '../common/youtube-page';
+import { withTimeout } from '../common/async';
 
 const TAG = '[SYF]';
 const BAR_ID = 'syf-bar';
@@ -80,6 +81,7 @@ const state: Record<string, ActionState> = { nah: {}, 'hate-channel': {} };
 let current: { videoId?: string; channelId?: string; channelName?: string; title?: string } = {};
 let settings: SyfSettings = { ...DEFAULT_SETTINGS };
 let historyInfo: { token?: string | null; paused?: boolean | null; found?: boolean } = {};
+let commentSearchOpening = false;
 let thumbnailOverlay: HTMLElement | null = null;
 let thumbnailHost: HTMLElement | null = null;
 let thumbnailVideo: HTMLVideoElement | null = null;
@@ -121,6 +123,14 @@ function applySettings(s: SyfSettings): void {
 function updateFindCommentsButton(): void {
   const b = buttons['find-comments'];
   if (!b) return;
+  b.disabled = commentSearchOpening;
+  b.textContent = commentSearchOpening ? 'Opening…' : 'Find in comments';
+  b.setAttribute('aria-busy', String(commentSearchOpening));
+  if (commentSearchOpening) {
+    b.dataset.state = 'loading';
+    b.title = 'Opening comment search…';
+    return;
+  }
   const hasKey = !!settings.apiKey;
   b.dataset.state = hasKey ? 'ready' : 'disabled';
   b.title = hasKey
@@ -1106,6 +1116,35 @@ function openSettingsDialog(): void {
   document.body.appendChild(overlay);
 }
 
+async function openCommentSearchFromBar(): Promise<void> {
+  if (commentSearchOpening) return;
+  try {
+    if (notifyIfContextLost()) return;
+    if (!settings.apiKey?.trim()) {
+      showToast('A YouTube Data API key is needed to search comments — opening settings…');
+      openSettingsDialog();
+      return;
+    }
+    const videoId = getVideoId();
+    if (!videoId) { showToast('Open a YouTube video to search its comments.'); return; }
+    commentSearchOpening = true;
+    updateFindCommentsButton();
+    const response = await withTimeout(
+      chrome.runtime.sendMessage({ type: 'SYF_OPEN_COMMENT_SEARCH', videoId,
+        title: current.videoId === videoId ? current.title : undefined,
+        expiresAt: Date.now() + 10_000 } as SyfMessage),
+      10_000, 'The extension did not respond. Reload this YouTube page, then try Find in comments again.'
+    );
+    if (!response?.ok) throw new Error(response?.error || 'Could not open comment search. Please try again.');
+  } catch (error) {
+    console.warn(TAG, 'comment search open failed', error);
+    if (!notifyIfContextLost()) showToast(error instanceof Error ? error.message : 'Could not open comment search. Please try again.');
+  } finally {
+    commentSearchOpening = false;
+    updateFindCommentsButton();
+  }
+}
+
 function onClick(action: string): void {
   if (action === 'info') {
     openSettingsDialog();
@@ -1126,18 +1165,7 @@ function onClick(action: string): void {
     return;
   }
   if (action === 'find-comments') {
-    if (!settings.apiKey) {
-      showToast('A YouTube Data API key is needed to search comments — opening settings…');
-      openSettingsDialog();
-    } else {
-      chrome.runtime
-        ?.sendMessage?.({
-          type: 'SYF_OPEN_COMMENT_SEARCH',
-          videoId: current.videoId || getVideoId() || '',
-          title: current.title,
-        } as SyfMessage)
-        .catch(() => {});
-    }
+    void openCommentSearchFromBar();
     return;
   }
   if (action === 'thumbnail') {
@@ -1247,7 +1275,7 @@ async function refreshAvailability(): Promise<void> {
 // can never light up. Detect that and tell the user to reload (instead of failing
 // silently). Common in dev because of frequent reloads.
 let contextLostNotified = false;
-function notifyIfContextLost(): void {
+function notifyIfContextLost(): boolean {
   let valid = true;
   try {
     valid = !!chrome.runtime?.id;
@@ -1258,6 +1286,7 @@ function notifyIfContextLost(): void {
     contextLostNotified = true;
     showToast('Seth’s YouTube Fixer was updated — reload this page to reconnect. Buttons won’t work until you do.');
   }
+  return !valid;
 }
 
 function ensureBar(): void {
