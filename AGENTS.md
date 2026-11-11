@@ -32,6 +32,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **README icon sync (2026-11-11):** `docs/images/icon128.png` now uses the approved play/wrench artwork. `scripts/export-icons.ps1` includes this README asset so future exports keep it identical to the 128px extension icon.
 - **README screenshots (2026-11-06):** refreshed toolbar, search results, live comment, and new Search tips images using `scripts/capture-readme.mjs` with Seth's explicit browser-control permission. Capture also exposed hidden duplicate highlighted comments; `embed.ts` now scrolls only to a rendered match. See `docs/comment-search.md` for live verification and capture workflow.
 - **Comment-search launch (2026-11-06):** `docs/comment-search.md` covers the immediate window open, visible failures/timeouts, queued-request expiry, and serialized iframe readiness. The reported Info-triggered recovery remains unconfirmed live; offline tests cover stalled APIs and open/close races.
 - **Comment query matching (2026-11-06):** `docs/comment-search.md` covers required terms in any order, quoted phrases, exclusions, and the remembered Whole words checkbox; the **? Search tips** popover explains them beside the search field. Filtering/highlighting share Unicode-aware matching and reuse the fresh comment cache. Offline tests cover both browser bundles without computer control.
@@ -512,7 +513,7 @@ correct `watch?v=`/`/channel/UC…` links — does not mutate the stored log).
 - `npm run build:safari` / `npm run watch:safari` — Safari bundle to `dist-safari/`.
 - `npm run safari:check` — native WebKit manifest validation + unsigned iOS build over SSH.
 - `npm run safari:build` / `npm run safari:install` — signed remote build / build + device installation (no app launch). See `docs/safari-ios.md` for local configuration and keychain requirements.
-- `powershell -File scripts/export-icons.ps1` — resize the approved master artwork into browser/store/iOS PNGs on Windows.
+- `powershell -File scripts/export-icons.ps1` — resize the approved master artwork into browser/README/store/iOS PNGs on Windows.
 
 - `npm run build` / `npm run watch` — bundle `src/` → `dist/`.
 - `npm run typecheck` — `tsc --noEmit`.

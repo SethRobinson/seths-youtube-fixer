@@ -4,7 +4,7 @@ Artwork: store-assets/icon-master.png (original high-resolution generated image)
 Tool: built-in image_gen; edit based on the previous src/icons/icon128.png.
 Export all runtime sizes on Windows: powershell -File scripts/export-icons.ps1
 The script only resamples approved artwork and exports opaque RGB PNGs.
-It updates browser icons, the store image, and the iOS app/onboarding icons.
+It updates browser icons, the README image, the store image, and the iOS app/onboarding icons.
 
 The iOS asset catalog provides one default icon. The old explicit dark/tinted
 entries reused the default image; they are removed so iOS can generate its own

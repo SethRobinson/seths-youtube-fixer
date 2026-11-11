@@ -9,6 +9,7 @@ $exports = @(
   @{ Size = 32; Path = 'src\icons\icon32.png' },
   @{ Size = 48; Path = 'src\icons\icon48.png' },
   @{ Size = 128; Path = 'src\icons\icon128.png' },
+  @{ Size = 128; Path = 'docs\images\icon128.png' },
   @{ Size = 512; Path = 'store-assets\icon512.png' },
   @{ Size = 1024; Path = "$appRoot\Assets.xcassets\AppIcon.appiconset\universal-icon-1024@1x.png" },
   @{ Size = 128; Path = "$appRoot\Assets.xcassets\LargeIcon.imageset\icon128.png" },
@@ -31,4 +32,4 @@ try {
     } finally { $attributes.Dispose(); $graphics.Dispose(); $bitmap.Dispose() }
   }
 } finally { $source.Dispose() }
-Write-Output 'Exported extension, store, and iOS icons.'
+Write-Output 'Exported extension, README, store, and iOS icons.'
