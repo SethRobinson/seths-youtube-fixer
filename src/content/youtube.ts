@@ -578,7 +578,9 @@ function ensureHomeChipMemory(): boolean {
   const clickTarget = chipClickTarget(target);
   autoSelectingHomeChip = true;
   if (homeGridHasVisibleItems()) setHomeChipApplying(true);
-  target.scrollIntoView({ block: 'nearest', inline: 'center' });
+  // A DOM click also works offscreen. scrollIntoView can scroll overflow-hidden
+  // ancestors independently of YouTube's carousel/arrow state, clipping earlier
+  // chips with no way back. Let YouTube own the strip position and navigation.
   clickTarget.click();
   setTimeout(() => {
     autoSelectingHomeChip = false;

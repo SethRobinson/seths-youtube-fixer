@@ -32,6 +32,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **Home category navigation fix (2026-11-14):** `docs/home-topic-chip.md` covers removal of forced restore scrolling, which can clip earlier categories without updating YouTube's left arrow. Native clicks still restore offscreen chips; offline regression coverage added, live verification pending.
 - **README icon sync (2026-11-11):** `docs/images/icon128.png` now uses the approved play/wrench artwork. `scripts/export-icons.ps1` includes this README asset so future exports keep it identical to the 128px extension icon.
 - **README screenshots (2026-11-06):** refreshed toolbar, search results, live comment, and new Search tips images using `scripts/capture-readme.mjs` with Seth's explicit browser-control permission. Capture also exposed hidden duplicate highlighted comments; `embed.ts` now scrolls only to a rendered match. See `docs/comment-search.md` for live verification and capture workflow.
 - **Comment-search launch (2026-11-06):** `docs/comment-search.md` covers the immediate window open, visible failures/timeouts, queued-request expiry, and serialized iframe readiness. The reported Info-triggered recovery remains unconfirmed live; offline tests cover stalled APIs and open/close races.
@@ -163,29 +164,9 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
     deliberately does **not** submit "Not interested" or mutate YouTube recommendation data.
     `hideHomePlaylists` is still honored as a legacy fallback, but options writes
     `hideRecommendedPlaylists`.
-  - **Remember Home topic chip (2026-06-30):** YouTube Home's ordinary topic chips are single-select
-    and reset to "All" on refresh (live-validated). `youtube.ts` listens for trusted clicks on
-    `ytd-feed-filter-chip-bar-renderer yt-chip-cloud-chip-renderer[chip-style="STYLE_HOME_FILTER"]`;
-    clicking a non-All chip stores `settings.rememberedHomeChip` (visible label + optional account
-    metadata) and shows an anchored toast near the chip bar. Clicking the first/All chip clears it;
-    clicking the currently selected remembered non-All chip again also clears it and reselects All.
-    On the next Home load, if `settings.rememberHomeChip !== false` and the label is present, the
-    content script retries for a short hydration window, waits briefly for the target chip to be
-    hydrated/actionable when YouTube exposes chip data, and replays YouTube's own chip button click
-    (guarded so the synthetic click doesn't re-save/show a toast), continuing to monitor briefly in
-    case YouTube flips back to All during hydration. The replay loop must not keep the Home grid
-    hidden after the target chip is selected: the `syf-home-chip-applying` mask is only used over
-    already-rendered Home grid items and has a hard short timeout. Live probe: chip clicks keep `location.href` at
-    `https://www.youtube.com/`, do not push history, and use `continuationCommand` + `POST
-    /youtubei/v1/browse` (`webCommandMetadata.sendPost`, `apiUrl:"/youtubei/v1/browse"`), so there is
-    no known stable URL/deeplink to preselect ordinary Home chips. `content/youtube.js` now runs at
-    `document_start` (with an observer guard) to reduce the visible All→remembered-chip flash, and
-    briefly applies `html.syf-home-chip-applying` to hide existing Home rich-grid contents while YouTube
-    processes the replay click. This masks the redundant-looking feed repaint when content is already
-    present, but it cannot remove
-    YouTube's underlying reload because ordinary chips are internal POST state. This is local UI replay
-    only; it does not call hidden browse APIs or change recommendations on other devices. Options page
-    has a Feed checkbox/readout/Clear button. Settings include
+  - **Remember Home topic chip:** `docs/home-topic-chip.md` covers saving, native-click restoration,
+    hydration, and tests. Leave strip scrolling/arrows to YouTube and keep the grid mask short.
+    Settings include
     `hideShorts`, `hideRecommendedPlaylists`, `rememberHomeChip`, `rememberedHomeChip`,
     `hideMembersOnly`, `membersOnlyChannelExceptions`, `feedbackTtlDays`, `maxCacheVideos`, `lastHistoryPaused`, `dismissedWarnings`. No current setting
     needs a page reload (all apply live).
@@ -508,7 +489,7 @@ correct `watch?v=`/`/channel/UC…` links — does not mutate the stored log).
 
 ## Commands
 
-- `npm run test:unit` — offline comment matching, membership, and Safari/mobile DOM/runtime tests, no browser control.
+- `npm run test:unit` — offline Home-chip restoration, comment matching, membership, and Safari/mobile DOM/runtime tests, no browser control.
 - `node scripts/capture-readme.mjs --allow-browser-control` — requires explicit browser-control permission for the run; captures four current UI images into `test-results/readme-shots/` for review before copying to `docs/images/`. Uses the dedicated test profile and real public comments; restores Whole words and performs no feedback/history actions. The older `release-shots.mjs` also clears feedback data and applies/undoes feedback, so do not use it for a screenshot-only request.
 - `npm run build:safari` / `npm run watch:safari` — Safari bundle to `dist-safari/`.
 - `npm run safari:check` — native WebKit manifest validation + unsigned iOS build over SSH.
