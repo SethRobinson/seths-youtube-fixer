@@ -12,8 +12,8 @@ A free Chrome and Brave extension. No accounts, no tracking, no servers. Everyth
 
 An **iPhone and iPad Safari development build** now shares this codebase. It runs on YouTube
 in Safari, with mobile controls, tab-based comment search, and a foreground
-My Activity review. Device validation is still pending; see the
-[Safari build and testing guide](docs/safari-ios.md) for requirements and status.
+My Activity review. The [Safari build and testing guide](docs/safari-ios.md)
+covers installation and which features have been verified.
 
 ---
 
@@ -39,7 +39,7 @@ Turn YouTube's watch-history recording on or off without digging through setting
 
 ### Find in comments
 
-Search **every** public comment and reply on a video, something YouTube itself won't let you do. Click a match and the **real YouTube page** opens right below it, scrolled to that comment, so you can Like or Reply normally.
+Search **every** public comment and reply on a video, something YouTube itself won't let you do. Click a match and the **real YouTube page** opens right below it, scrolled to that comment, so you can Like or Reply normally. On iPhone and iPad, Safari opens the match in a separate tab using YouTube’s desktop layout. Return to the search tab to pick another match.
 
 Use `garden flowers -roses` to require both words in any order while excluding `roses`.
 Put phrases in double quotes, like `"vegetable garden" flowers -"garden center"`.

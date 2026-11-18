@@ -22,7 +22,10 @@ const entryPoints = {
   'wipe/wipe': 'src/wipe/wipe.ts',
   'comments/search': 'src/comments/search.ts',
 };
-if (safari) delete entryPoints['content/embed'];
+if (safari) {
+  delete entryPoints['content/embed'];
+  entryPoints['content/comment-target'] = 'src/content/comment-target.ts';
+}
 
 const staticFiles = [
   ['src/content/styles.css', 'content/styles.css'],

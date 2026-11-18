@@ -120,7 +120,10 @@ function num(n: number): string {
   return String(n);
 }
 function deepLink(commentId: string): string {
-  return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&lc=${encodeURIComponent(commentId)}`;
+  const link = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&lc=${encodeURIComponent(commentId)}`;
+  // Mobile YouTube drops the linked reply from the top of the thread list.
+  // Request the layout that highlights it, for this result tab only.
+  return COMMENT_TABS ? link + '&app=desktop&persist_app=0&syf_comment=1' : link;
 }
 
 // --- bottom pane ---
@@ -220,7 +223,8 @@ function row(thread: CsThread, c: CsComment): HTMLElement {
   el.addEventListener('click', () => void showBelow(c.id, el));
   el.querySelector('.cs-open')!.addEventListener('click', (e) => {
     e.stopPropagation();
-    void openExternal(deepLink(c.id));
+    if (COMMENT_TABS) void showBelow(c.id, el);
+    else void openExternal(deepLink(c.id));
   });
   // Author avatar/name → open that channel in a window (don't load it below).
   const channelUrl = c.authorChannelId ? `https://www.youtube.com/channel/${c.authorChannelId}` : null;

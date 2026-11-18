@@ -31,7 +31,9 @@ access in Safari; this extension cannot modify the native YouTube app.
   writes finish during message processing. Log/undo acknowledgments wait for
   storage on both platforms.
 - Comment search uses an extension tab and one reusable YouTube tab for matches
-  and author links. The in-memory comment cache stays in the search tab; browser
+  and author links. Matches use YouTube’s desktop layout in that tab so YouTube
+  can highlight the selected comment or reply. See [comment search](comment-search.md#opening-a-match-on-iphone-or-ipad).
+  The in-memory comment cache stays in the search tab; browser
   discarding/reloading that tab loses the cache and requires another scan.
 - **Forget recent** opens the correctly routed foreground My Activity page with
   an isolated review panel. The user scans *loaded* activity, then confirms the
@@ -107,7 +109,15 @@ Fixer**, then grant access on YouTube. Allow My Activity for Forget recent, and
 Google APIs for comment search. Sign in within Safari. The containing app includes
 these instructions. Chrome's settings/session are not transferred.
 
-## Verification status — 2026-11-05
+## Build 6 verification — 2026-11-18
+
+StudioMac signed version **0.1.3 (6)**. Device app queries confirmed installation
+on the physical **iPhone 17 Pro** and **13-inch M4 iPad Pro**. Live comment
+navigation was tested in the simulators. The physical devices were used for
+installation and version verification. TypeScript, 60 offline tests, Chromium
+and Safari builds, native WebKit resource validation and signing passed.
+
+## Build 5 verification — 2026-11-05
 
 Verified:
 

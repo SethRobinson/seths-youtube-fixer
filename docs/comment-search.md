@@ -30,6 +30,33 @@ Code inspection found a blocking iframe-rule dependency and silently ignored
 launch failures. Offline tests reproduce stalled/failed browser APIs and verify
 the behavior above; they do not reproduce the browser-specific Info interaction.
 
+## Opening a match on iPhone or iPad
+
+On iPhone, the ordinary watch link redirected to mobile YouTube. Its Comments
+preview stayed closed and its thread list omitted the selected reply. Safari
+search rows and their ↗ buttons now request YouTube’s desktop watch layout for
+that result tab (`app=desktop&persist_app=0`) and include the selected
+comment’s full `lc` ID. Regular video links still follow Safari’s usual layout.
+
+On links marked `syf_comment=1`, the Safari content script
+(`src/content/comment-target.ts`) scrolls the comments section into view to
+trigger loading. It centers the rendered row whose timestamp links to that exact
+ID and can expand the selected reply’s parent thread. It skips hidden copies,
+stops on user input or navigation, and reports when YouTube hasn’t shown the
+target within 20 seconds.
+
+On 2026-11-18, signed-out Safari in the iPhone simulator reproduced the closed
+preview. With build 6 enabled in Safari and granted access to YouTube, opening
+fresh result links automatically revealed both a top-level comment and a nested
+reply. Each rendered row had the correct permalink and its native Reply button
+fully on screen. An ordinary watch link returned to mobile YouTube.
+In a separate WebKit test host on iPhone 17 Pro and 13-inch iPad Pro (M4)
+simulators, the registered extension consumed seeded search responses with real
+public top-level comment and reply IDs. Tapping each row in the shipped search
+page opened the live YouTube tab. All four selections matched the exact permalink
+and passed an on-screen hit test for the row’s Reply button. Offline regression coverage is in
+`scripts/test-safari-unit.mjs`.
+
 ## Query syntax
 
 The shared Chromium/Safari search page supports these case-insensitive queries:

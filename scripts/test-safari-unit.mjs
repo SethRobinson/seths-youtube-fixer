@@ -22,6 +22,7 @@ const members = await module('src/common/members-only.ts');
 const review = await module('src/wipe/activity-review.ts');
 const background = await compile('src/background/service-worker.ts');
 const bridge = await compile('src/content/page-bridge.ts');
+const targetScript = await compile('src/content/comment-target.ts');
 
 test('browser manifests retain shared assets and isolate Safari tab behavior', async () => {
   const base = JSON.parse(await readFile('src/manifest.json', 'utf8'));
@@ -32,6 +33,14 @@ test('browser manifests retain shared assets and isolate Safari tab behavior', a
       assert.ok(script.matches.includes('https://m.youtube.com/*'));
     }
     assert.equal(output.content_scripts.some((entry) => entry.js.includes('content/embed.js')), !safari);
+    const target = output.content_scripts.find((entry) => entry.js.includes('content/comment-target.js'));
+    assert.equal(!!target, safari);
+    if (target) {
+      assert.equal(target.world, 'ISOLATED');
+      assert.equal(target.run_at, 'document_start');
+      assert.equal(target.all_frames ?? false, false);
+      assert.ok(target.matches.includes('https://www.youtube.com/watch*'));
+    }
     assert.equal(!!output.declarative_net_request, !safari);
     assert.ok(output.permissions.includes('unlimitedStorage'));
   }
@@ -251,42 +260,188 @@ test('phone toolbar opens settings in a tab and submits/undoes only through isol
   assert.equal(requests.length, 2, 'signed-out pages cannot submit previously cached feedback');
 });
 
-test('Safari comment matches reuse a YouTube tab without losing the cached search', async () => {
-  const code = await compile('src/comments/search.ts');
+for (const safari of [true, false]) test(`${safari ? 'Safari' : 'Chromium'} search row, pop-out, thumbnail and author open the intended URLs`, async () => {
+  const code = await compile('src/comments/search.ts', safari);
   const { document } = parseHTML(await readFile('src/comments/search.html', 'utf8'));
-  const created = [], updated = [];
+  const created = [], updated = [], windows = [];
   let apiCalls = 0;
   const chrome = {
     storage: { local: { get: async () => ({}) } },
     runtime: { async sendMessage(message) {
       if (message.type === 'SYF_COMMENTS_PAGE') {
         apiCalls++;
-        return { ok: true, threads: [{ top: { id: 'comment-id', text: 'A wonderful example', author: 'Viewer', publishedAt: new Date().toISOString(), likeCount: 1 }, replies: [], totalReplyCount: 0 }] };
+        const top = { id: 'comment-id', text: 'A wonderful example', author: 'Viewer', authorChannelId: 'UCfixture', publishedAt: new Date().toISOString(), likeCount: 1 };
+        return { ok: true, threads: [{ top, replies: [{ ...top, id: 'comment-id.reply', isReply: true }], totalReplyCount: 1 }] };
       }
       return { ok: true, used: 1, limit: 10000 };
     } },
     tabs: { async create(options) { created.push(options); return { id: 17 }; }, async update(id, options) { updated.push({ id, ...options }); } },
+    windows: { async create(options) { windows.push(options); return { id: 23 }; }, async update() {} },
   };
   vm.runInNewContext(code, { document, window: { addEventListener() {} }, chrome, URLSearchParams,
-    location: { search: '?v=abcdefghijk' }, console });
+    location: { search: '?v=abcdefghijk' }, console, setTimeout, clearTimeout });
   await new Promise(setImmediate);
   document.querySelector('#cs-q').value = 'wonderful';
   document.querySelector('#cs-go').click();
   await new Promise(setImmediate);
-  assert.equal(document.querySelectorAll('.cs-row').length, 1);
-  document.querySelector('.cs-row').click();
+  const rows = document.querySelectorAll('.cs-row');
+  const frame = document.querySelector('#cs-frame');
+  const watch = 'https://www.youtube.com/watch?v=abcdefghijk';
+  const targetLink = (id) => watch + '&lc=' + id + (safari ? '&app=desktop&persist_app=0&syf_comment=1' : '');
+  assert.equal(rows.length, 2);
+  rows[0].click();
   await new Promise(setImmediate);
-  assert.ok(created[0].url.includes('&lc=comment-id'));
-  assert.equal(document.querySelector('#cs-frame').getAttribute('src'), null);
-  document.querySelector('.cs-row').click();
+  assert.equal(safari ? created[0].url : frame.src, targetLink('comment-id'));
+  if (safari) assert.equal(frame.getAttribute('src'), null);
+  rows[1].querySelector('.cs-open').click();
   await new Promise(setImmediate);
-  assert.equal(created.length, 1);
-  assert.equal(updated[0].id, 17);
+  assert.equal(safari ? updated[0].url : windows[0].url, targetLink('comment-id.reply'));
+  document.querySelector('#cs-thumb').click();
+  await new Promise(setImmediate);
+  rows[0].querySelector('.cs-author').click();
+  await new Promise(setImmediate);
+  assert.deepEqual((safari ? updated.slice(1) : created).map((tab) => tab.url), [watch, 'https://www.youtube.com/channel/UCfixture']);
+  if (safari) {
+    assert.equal(created.length, 1);
+    assert.ok(updated.every((tab) => tab.id === 17 && tab.active));
+  }
   document.querySelector('#cs-q').value = 'example';
   document.querySelector('#cs-go').click();
   await new Promise(setImmediate);
   assert.equal(apiCalls, 1);
-  assert.equal(document.querySelectorAll('.cs-row').length, 1);
+  assert.equal(document.querySelectorAll('.cs-row').length, 2);
+});
+
+const targetVideo = 'abcdefghijk';
+const parentId = 'UgyFixtureParentComment';
+const replyId = parentId + '.FixtureReply';
+const resultUrl = (id) => `https://www.youtube.com/watch?v=${targetVideo}&lc=${id}&app=desktop&persist_app=0&syf_comment=1`;
+
+function commentRow(id, label, attributes = '') {
+  return `<ytd-comment-view-model data-label="${label}" ${attributes}>
+    <span id="published-time-text"><a href="/watch?v=${targetVideo}&amp;lc=${id}">2 weeks ago</a></span>
+  </ytd-comment-view-model>`;
+}
+
+function targetPage(url, contents) {
+  const { document } = parseHTML(`<html><body><video></video><ytd-watch-flexy video-id="${targetVideo}">
+    <ytd-comments id="comments">${contents}</ytd-comments></ytd-watch-flexy></body></html>`);
+  const location = new URL(url);
+  const scrolled = [];
+  for (const element of document.querySelectorAll('*')) {
+    element.getBoundingClientRect = () => {
+      const visible = !element.closest('[hidden]');
+      return { width: visible ? 320 : 0, height: visible ? 65 : 0, top: 0, bottom: visible ? 65 : 0 };
+    };
+    element.scrollIntoView = () => scrolled.push(element);
+  }
+  const video = document.querySelector('video');
+  video.muted = false;
+  video.pause = () => assert.fail('Revealing a comment must preserve playback');
+  let elapsed = 0;
+  let interval;
+  const timers = {
+    setInterval(callback, delay) { interval = { callback, delay }; return 1; },
+    clearInterval() { interval = undefined; },
+  };
+  const window = Object.assign(new EventTarget(), timers, { document, location });
+  window.self = window.top = window;
+  const performance = { now: () => elapsed };
+  vm.runInNewContext(targetScript, {
+    window, self: window, document, location, performance, ...timers, URL, URLSearchParams,
+    requestAnimationFrame: (fn) => fn(), setTimeout() {},
+  });
+  return {
+    document, location, video, scrolled,
+    centeredRows: () => scrolled.filter((element) => element.matches('ytd-comment-view-model')).map((row) => row.dataset.label),
+    active: () => !!interval,
+    advance(ms) {
+      const until = elapsed + ms;
+      while (interval && elapsed + interval.delay <= until) {
+        elapsed += interval.delay;
+        interval.callback();
+      }
+      elapsed = until;
+    },
+    dispatch(type, trusted = true) {
+      const event = new Event(type);
+      Object.defineProperty(event, 'isTrusted', { value: trusted });
+      window.dispatchEvent(event);
+    },
+  };
+}
+
+test('Safari centers the exact rendered comment permalink and skips a hidden linked duplicate', () => {
+  const page = targetPage(resultUrl(parentId), [
+    commentRow(parentId, 'hidden copy', 'linked hidden'),
+    commentRow('other-id', 'unrelated marked row', 'linked'),
+    commentRow(parentId, 'selected row', 'linked'),
+  ].join(''));
+  page.advance(2000);
+  assert.deepEqual(page.centeredRows(), ['selected row']);
+  assert.equal(page.active(), false);
+  assert.equal(page.video.muted, false);
+});
+
+test('Safari scrolls the empty comments section to load it, then centers the newly rendered match', () => {
+  const page = targetPage(resultUrl(parentId), '');
+  const section = page.document.querySelector('#comments');
+  page.advance(2000);
+  assert.deepEqual(page.scrolled, [section]);
+  section.innerHTML = `<ytd-comment-thread-renderer>${commentRow(parentId, 'arrived')}</ytd-comment-thread-renderer>`;
+  const row = section.querySelector('ytd-comment-view-model');
+  row.getBoundingClientRect = () => ({ width: 320, height: 65 });
+  row.scrollIntoView = () => page.scrolled.push(row);
+  page.advance(1000);
+  assert.deepEqual(page.scrolled, [section, row]);
+  assert.equal(page.active(), false);
+});
+
+test('Safari expands only the selected reply’s parent thread and waits for the exact reply', () => {
+  const more = '<ytd-comment-replies-renderer><div id="more-replies"><button hidden>Replies</button></div></ytd-comment-replies-renderer>';
+  const page = targetPage(resultUrl(replyId), `
+    <ytd-comment-thread-renderer>${commentRow('pinned', 'pinned')}${more}</ytd-comment-thread-renderer>
+    <ytd-comment-thread-renderer>${commentRow(parentId, 'parent', 'linked')}
+      ${more}<ytd-comment-replies-renderer>${commentRow(replyId, 'reply', 'linked hidden')}</ytd-comment-replies-renderer>
+    </ytd-comment-thread-renderer>`);
+  const [wrong, right] = page.document.querySelectorAll('#more-replies button');
+  let opened = 0;
+  wrong.onclick = () => assert.fail('The pinned thread must stay collapsed');
+  right.onclick = () => { opened++; };
+  wrong.hidden = right.hidden = false;
+  page.dispatch('pointerdown', false);
+  page.advance(2000);
+  assert.equal(opened, 1);
+  assert.deepEqual(page.centeredRows(), []);
+  page.document.querySelector('[data-label="reply"]').hidden = false;
+  page.advance(1000);
+  assert.deepEqual(page.centeredRows(), ['reply']);
+  assert.equal(page.active(), false);
+});
+
+test('Safari leaves ordinary watch and shared comment links alone', () => {
+  for (const search of ['v=' + targetVideo, 'v=' + targetVideo + '&lc=' + parentId]) {
+    const page = targetPage('https://www.youtube.com/watch?' + search, commentRow(parentId, 'ordinary'));
+    page.advance(30_000);
+    assert.equal(page.active(), false);
+    assert.deepEqual(page.scrolled, []);
+    assert.equal(page.video.muted, false);
+  }
+});
+
+test('Safari stops looking for a missing target on timeout, navigation, pagehide or user input', () => {
+  for (const stop of ['timeout', 'navigation', 'pagehide', 'touchstart', 'pointerdown', 'wheel', 'keydown']) {
+    const page = targetPage(resultUrl(parentId), commentRow(parentId, 'late', 'hidden'));
+    assert.ok(page.active(), stop);
+    if (stop === 'timeout') page.advance(21_000);
+    else if (stop === 'navigation') page.location.search = '?v=01234567890';
+    else page.dispatch(stop);
+    page.document.querySelector('[data-label="late"]').hidden = false;
+    page.advance(1000);
+    assert.deepEqual(page.centeredRows(), [], stop);
+    assert.equal(page.active(), false, stop);
+    assert.equal(!!page.document.querySelector('#syf-toast[role="status"]'), stop === 'timeout', stop);
+  }
 });
 
 test('foreground history deletion stops after backgrounding and rejects changed account routes', async () => {

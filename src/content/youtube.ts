@@ -14,6 +14,7 @@ import { isChannelId } from '../common/channel-exceptions';
 import { IS_SAFARI, youtubeOrigin } from '../common/platform';
 import { HOME_CHIP_SELECTOR, isMobileYouTube, watchMount, playerHost } from '../common/youtube-page';
 import { withTimeout } from '../common/async';
+import { showToast } from './toast';
 
 const TAG = '[SYF]';
 const BAR_ID = 'syf-bar';
@@ -236,21 +237,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
 function getVideoId(): string | null {
   const u = new URL(location.href);
   return u.pathname === '/watch' ? u.searchParams.get('v') : null;
-}
-
-function showToast(message: string): void {
-  document.getElementById('syf-toast')?.remove();
-  const t = document.createElement('div');
-  t.id = 'syf-toast';
-  t.className = 'syf-toast';
-  t.textContent = message;
-  t.addEventListener('click', () => t.remove());
-  document.body.appendChild(t);
-  requestAnimationFrame(() => t.classList.add('syf-toast-show'));
-  setTimeout(() => {
-    t.classList.remove('syf-toast-show');
-    setTimeout(() => t.remove(), 250);
-  }, 6500);
 }
 
 function thumbnailUrls(videoId: string): string[] {
