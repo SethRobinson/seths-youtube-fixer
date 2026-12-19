@@ -34,6 +34,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **Desktop playlist layout (2026-12-19)** — [Live Chrome verification](docs/playlist-memory.md#verification) covers responsive toolbar widths and the Reverse icon after Shuffle. Anchor to `#playlist-action-menu` or the loop renderer. The first `#top-level-buttons-computed` can belong to a CSS-hidden menu. Local PC build only.
 - **Safari toolbar (2026-12-19, [build 8](docs/safari-ios.md#build-8-verification--2026-12-19))** — `src/content/mobile-toolbar.ts` replaces More with one native scrolling row and tappable arrows on mobile YouTube and iOS Safari, including desktop mode. Observe both row and viewport widths and disconnect on toolbar replacement. Both devices reported 0.1.4 (8) installed. TypeScript, 171 offline tests, WebKit and signature checks passed. Live UI checks pending. Local update only.
 - **Release 0.1.4 (2026-12-19)** — TypeScript and 164 offline tests passed. The public RTsoft PC ZIP matched the release build byte for byte. WebKit and deep signature checks passed for iOS build 7. Both the iPhone 17 Pro and iPad Pro reported 0.1.4 (7) installed. See [Safari verification](docs/safari-ios.md#build-7-verification--2026-12-19) for signing and remaining live checks.
 - **Reverse playback (2026-12-19)** — [Playlist controls](docs/playlist-memory.md#reverse-playback) cover **Play in reverse** on the overview, **Reverse** first in compact toolbars and beside Loop and Shuffle in the playlist panel, player controls and Shift+N/P. `src/content/playlist-reverse.ts` synchronizes both buttons and uses matching watch data or panel rows. Never assume the last loaded row ends the list. Keep `syf.reversedPlaylists` independent of position memory and clear both on extension reset.
@@ -129,12 +130,9 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   this** · **Don't recommend channel** · **⏸ Pause history** · **Forget recent** · **Find in
   comments** · **Show thumbnail** (icon-only) · **ℹ Info**. (See above for the label history;
   internal ids stay `nah`/`hate-channel`.)
-- **UX (bar layout, 2026-06-16):** the bar is a single **non-wrapping row** with **no brand label**
-  (the old "Seth's YouTube Fixer" text was removed). Buttons **auto-scale down to stay on one row**
-  as the watch column narrows: `.syf-bar` is a `container-type: inline-size` query container and
-  `.syf-btn` sizes its `font-size`/`padding` with `clamp(min, …cqi, max)` off the bar's width (caps
-  at the comfortable desktop size, shrinks toward the min on narrow columns). The product name now
-  appears only on the **ℹ Info** tooltip and inside the Info dialog (options page `<h1>` + footer).
+- **UX (bar layout, 2026-12-19)** — Desktop uses the `syf-toolbar` container width to arrange
+  readable 12–13px labels in one, two or three rows. Keep mobile and iOS Safari on one swipeable
+  row. Keep the product name on the **ℹ Info** tooltip and in the settings dialog.
 - **UX (thumbnail overlay, 2026-07-04):** the compact icon button immediately before **ℹ Info**
   toggles an overlay inside the YouTube player using `i.ytimg.com/vi/<id>/maxresdefault.jpg` with
   SD/HQ/MQ fallbacks. Opening it pauses the video if it was playing; closing via the player X button,
@@ -499,6 +497,7 @@ correct `watch?v=`/`/channel/UC…` links — does not mutate the stored log).
 ## Commands
 
 - `npm run test:unit` — offline playlist, storage, feedback, activity, Home-chip, comment, membership and Safari/mobile DOM/runtime tests, no browser control.
+- `node scripts/test-playlist-layout.mjs --allow-browser-control` — requires explicit permission for the run. Checks a live Chrome playlist and the [desktop toolbar](docs/playlist-memory.md#verification).
 - `node scripts/capture-readme.mjs --allow-browser-control` — requires explicit browser-control permission for the run; captures four current UI images into `test-results/readme-shots/` for review before copying to `docs/images/`. Uses the dedicated test profile and real public comments; restores Whole words and performs no feedback/history actions. The older `release-shots.mjs` also clears feedback data and applies/undoes feedback, so do not use it for a screenshot-only request.
 - `npm run build:safari` / `npm run watch:safari` — Safari bundle to `dist-safari/`.
 - `npm run safari:check` — native WebKit manifest validation + unsigned iOS build over SSH.

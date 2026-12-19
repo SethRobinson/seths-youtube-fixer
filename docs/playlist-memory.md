@@ -33,9 +33,10 @@ In-video seeking remains YouTube's responsibility.
 ## Reverse playback
 
 Choose **Play in reverse** on the playlist page or **Reverse** while watching.
-On mobile and iPad the toolbar puts **Reverse** first. The playlist panel also
-shows it next to Loop and Shuffle when YouTube renders that group. The two
-buttons share one setting and both display **Reverse ✓** when enabled.
+On mobile and iPad the toolbar puts **Reverse** first. In the playlist panel,
+look for the list with an up arrow after Loop and Shuffle. The buttons share
+one setting. When enabled, the toolbar reads **Reverse ✓** and the icon
+turns blue with a dot underneath.
 The worker stores up to 200 account/playlist pairs in `syf.reversedPlaylists`.
 Clearing positions or turning off position memory leaves directions intact.
 Turning off Reverse removes that pair. Reset data clears both stores.
@@ -44,6 +45,12 @@ Turning off Reverse removes that pair. Reset data clears both stores.
   video 1 it starts at the verified final video. If the end is unknown, the
   viewer chooses where to start. For a new Play all visit the saved position
   takes priority over the end of the playlist. Explicit selections still win.
+- Desktop YouTube reuses `#top-level-buttons-computed` in the hidden header
+  menu, the playlist controls, the overflow menu and the video rows. Use
+  `#playlist-action-menu` or the native loop renderer to locate the visible
+  group. A course without playback controls still has the toolbar button.
+  The desktop toolbar sizes itself to the video column and wraps at narrow
+  widths so the thumbnail and Info buttons cannot overlap the playlist.
 - `src/content/page-bridge.ts` collects neighbors for the current video from the
   player or the matching watch payload. It accounts for the visible window's
   offset. An explicit total must agree with the data before the bridge reports
@@ -67,6 +74,16 @@ SPA navigation, explicit row selection, scroll cancellation, playlist reordering
 ads, account changes, settings, concurrent writes, eviction, reset, reverse
 3 → 2 → 1 playback, partial lists, player controls, shortcut handling, delayed
 panel rendering, replacement of native controls and synchronized toggles.
+
+With explicit browser-control permission, run `npm run build` followed by
+`node scripts/test-playlist-layout.mjs --allow-browser-control` in the dedicated
+Chrome profile. This checks both panel locations, light and dark icon colors,
+and a copy of the toolbar at widths from 300 to 1080 CSS pixels with normal
+and longer labels and without a playlist. It does not click any action buttons.
+
+On 2026-12-19 the live Chrome check passed. A separate test on a public
+playlist enabled Reverse from the panel, verified the toolbar check mark
+and restored normal order from the toolbar. Playback was paused.
 
 Seth confirmed that position memory worked on build 7. For live validation of
 build 8, check Play all, opening a playlist card, selecting the first row

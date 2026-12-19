@@ -10,16 +10,42 @@ export const LIST_ROWS = 'ytd-playlist-video-renderer, ytm-playlist-video-render
 export const PANEL_ROWS = 'ytd-playlist-panel-video-renderer, ytm-playlist-panel-video-renderer';
 
 function playlistControls(): Element | undefined {
-  // Mobile renders its header outside the list of videos. Prefer the inner
-  // group with Loop and Shuffle, leaving Save and the overflow menu alone.
+  // YouTube repeats #top-level-buttons-computed in the hidden header menu,
+  // the overflow menu and every video row. Anchor to the playlist actions.
   for (const selector of [
-    'ytm-playlist-engagement-panel-header .playlist-engagement-panel-top-level-buttons, ytd-playlist-panel-renderer #top-level-buttons-computed',
+    'ytd-playlist-panel-renderer #playlist-action-menu #top-level-buttons-computed',
+    'ytd-playlist-panel-renderer #top-level-buttons-computed:has(> ytd-playlist-loop-button-renderer)',
+    'ytm-playlist-engagement-panel-header .playlist-engagement-panel-top-level-buttons',
     'ytm-playlist-panel-renderer .playlist-panel-controls, ytd-playlist-panel-renderer #playlist-actions',
   ]) {
     for (const group of document.querySelectorAll(selector)) {
-      if (!group.closest('[hidden], [aria-hidden="true"]')) return group;
+      if (group.closest('[hidden], [aria-hidden="true"], ' + PANEL_ROWS) ||
+          group.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+      // Courses and panels still loading can have only an overflow button.
+      const controls = group.id === 'playlist-actions'
+        ? ':scope > button:not(#syf-playlist-panel-reverse), :scope > ytd-playlist-loop-button-renderer'
+        : 'button:not(#syf-playlist-panel-reverse), ytd-playlist-loop-button-renderer, ytm-playlist-loop-button-renderer';
+      if (group.querySelector(controls)) return group;
     }
   }
+}
+
+function reverseIcon(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '24');
+  svg.setAttribute('height', '24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  // A playlist with an upward arrow, distinct from the two arrows of Loop.
+  path.setAttribute('d', 'M2 6h8M2 12h10M2 18h12M18 20V4M13 9l5-5 5 5');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '2');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
 }
 
 export function mainVideo(target: EventTarget | null): target is HTMLVideoElement {
@@ -141,8 +167,13 @@ export class PlaylistReverse {
       if (group) {
         this.panelButton = this.createButton();
         this.panelButton.id = 'syf-playlist-panel-reverse';
+        this.panelButton.setAttribute('aria-label', 'Reverse playlist');
+        this.panelButton.append(reverseIcon());
         group.append(this.panelButton);
       }
+    } else if (group && this.panelButton?.nextElementSibling?.matches('ytd-toggle-button-renderer, ytm-toggle-button-renderer')) {
+      // Shuffle can finish rendering after Loop.
+      group.append(this.panelButton);
     }
     this.renderButtons();
   }
@@ -154,8 +185,10 @@ export class PlaylistReverse {
       if (button.getAttribute('aria-pressed') === String(this.active)) continue;
       button.setAttribute('aria-pressed', String(this.active));
       button.dataset.state = this.active ? 'active' : 'ready';
-      button.textContent = (this.videoId ? 'Reverse' : 'Play in reverse') + (this.active ? ' ✓' : '');
-      button.title = this.active ? 'Return to normal playlist order' : 'Play this playlist toward video 1';
+      if (button !== this.panelButton) {
+        button.textContent = (this.videoId ? 'Reverse' : 'Play in reverse') + (this.active ? ' ✓' : '');
+      }
+      button.title = this.active ? 'Return to normal playlist order' : 'Reverse playlist (play toward video 1)';
     }
   }
 
@@ -253,7 +286,9 @@ export class PlaylistReverse {
   private step(e: Event, direction: -1 | 1): void {
     this.refresh();
     if (!this.active || !this.ready || !this.videoId ||
-        this.panelButton?.parentElement?.querySelector('ytm-toggle-button-renderer [aria-pressed="true"]:not(ytm-playlist-loop-button-renderer *)') ||
+        this.panelButton?.parentElement?.querySelector(
+          ':is(ytm-toggle-button-renderer, ytd-toggle-button-renderer) [aria-pressed="true"]' +
+          ':not(ytm-playlist-loop-button-renderer *, ytd-playlist-loop-button-renderer *)') ||
         document.querySelector(':is(' + PLAYER + '):is(' + AD + '), .ytp-shuffle-button[aria-pressed="true"]')) return;
     e.preventDefault();
     e.stopImmediatePropagation();

@@ -215,22 +215,27 @@ for (const safari of [false, true]) {
     document.body.append(panel);
 
     const nativeClicks = [];
-    function renderControls(renderer, attributes) {
-      panel.innerHTML = `<${renderer}><div ${attributes}>
-        <button aria-label="Loop playlist" aria-pressed="false"></button>
-        <button aria-label="Shuffle playlist" aria-pressed="false"></button>
-      </div></${renderer}>`;
-      const buttons = [...panel.querySelectorAll('button')];
+    const loop = '<button aria-label="Loop playlist" aria-pressed="false"></button>';
+    const shuffle = '<button aria-label="Shuffle playlist" aria-pressed="false"></button>';
+    function nativeButtons(group) {
+      const buttons = [...group.querySelectorAll('button:not(#syf-playlist-panel-reverse)')];
       for (const b of buttons) b.addEventListener('click', () => nativeClicks.push(b.getAttribute('aria-label')));
       return buttons;
     }
-    let native = safari
-      ? renderControls('ytm-playlist-engagement-panel-header', 'class="playlist-engagement-panel-top-level-buttons"')
-      : renderControls('ytd-playlist-panel-renderer', 'id="top-level-buttons-computed"');
+    function renderControls(renderer, attributes) {
+      panel.innerHTML = `<${renderer}><div ${attributes}>${loop}${shuffle}</div></${renderer}>`;
+      return nativeButtons(panel);
+    }
+    let native;
     function checkButtons(enabled) {
       assert.equal(document.querySelectorAll('#syf-playlist-panel-reverse').length, 1);
       assert.equal(document.querySelectorAll('#syf-bar button[data-action="reverse"]').length, 1);
-      assert.ok(native[0].parentElement.contains(panelToggle()));
+      const toggle = panelToggle();
+      const shuffleControl = native[1].closest('ytd-toggle-button-renderer') ?? native[1];
+      assert.ok(toggle.previousElementSibling === shuffleControl, 'Reverse follows the native Shuffle control');
+      assert.ok(toggle.querySelector('svg'));
+      assert.match(toggle.getAttribute('aria-label'), /reverse/i);
+      assert.ok(toggle.title);
       for (const button of [panelToggle(), page.reverse()]) {
         assert.equal(button.getAttribute('aria-pressed'), String(enabled));
       }
@@ -238,11 +243,37 @@ for (const safari of [false, true]) {
     }
 
     if (safari) {
+      native = renderControls('ytm-playlist-engagement-panel-header', 'class="playlist-engagement-panel-top-level-buttons"');
       const opener = document.createElement('ytm-playlist-panel-entry-point');
       document.body.append(opener);
       opener.click();
       await page.render();
     } else {
+      // YouTube repeats this ID across menus. The first is CSS-hidden and has no hidden attribute.
+      const overflow = '<ytd-menu-renderer><div id="top-level-buttons-computed"><button aria-label="More"></button></div></ytd-menu-renderer>';
+      panel.innerHTML = `<ytd-playlist-panel-renderer>
+        <div id="header-contents">
+          <div id="header-top-row"><div id="overflow-menu-top-row">
+            <ytd-menu-renderer style="display:none"><div id="top-level-buttons-computed"></div></ytd-menu-renderer>
+          </div></div>
+          <div id="playlist-actions">
+            <div id="start-actions"><div id="playlist-action-menu"></div></div>
+            <div id="overflow-menu">${overflow}</div>
+          </div>
+        </div>
+        <ytd-playlist-panel-video-renderer>${overflow}</ytd-playlist-panel-video-renderer>
+      </ytd-playlist-panel-renderer>`;
+      await page.render('yt-navigate-finish');
+      assert.ok(!panelToggle(), 'wait for the playlist controls instead of using an overflow or video menu');
+      const menu = panel.querySelector('#playlist-action-menu');
+      menu.innerHTML = `<ytd-menu-renderer><div id="top-level-buttons-computed">
+        <ytd-playlist-loop-button-renderer>${loop}</ytd-playlist-loop-button-renderer>
+      </div></ytd-menu-renderer>`;
+      await page.render('yt-navigate-finish');
+      const toggle = document.createElement('ytd-toggle-button-renderer');
+      toggle.innerHTML = shuffle;
+      menu.querySelector('#top-level-buttons-computed').append(toggle);
+      native = nativeButtons(menu);
       await page.render('yt-navigate-finish');
     }
     checkButtons(false);
@@ -252,6 +283,12 @@ for (const safari of [false, true]) {
     await page.render();
     assert.ok(!panelToggle().disabled && !page.reverse().disabled);
     checkButtons(true);
+    if (!safari) {
+      native[1].setAttribute('aria-pressed', 'true');
+      assert.equal(page.shortcut('N').defaultPrevented, false, 'native shuffle takes precedence');
+      assert.deepEqual(page.assignments, []);
+      native[1].setAttribute('aria-pressed', 'false');
+    }
     // YouTube can replace the panel without changing the current URL.
     native = safari
       ? renderControls('ytm-playlist-panel-renderer', 'class="playlist-panel-controls"')
