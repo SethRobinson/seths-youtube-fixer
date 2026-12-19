@@ -143,7 +143,7 @@ Settings also show an **estimate of how much of your daily Google YouTube API qu
 - **Everything stays in your browser.** No analytics, no telemetry, no third-party servers.
 - The extension stores feedback actions, video and channel IDs and titles, playlist positions and playback directions, account identifiers, your remembered Home topic chip and your API key locally. The short-lived comment cache stays in memory.
 - It **never** stores your Google password, cookies, or session tokens.
-- The only network calls are to **YouTube** (your own logged-in session, the same actions the site already offers) and **Google's API** (only for comment search, with your key).
+- The extension contacts **YouTube** for site features, **Google My Activity** for Forget recent, and the **YouTube Data API** for comment search with your key.
 - **Reset data for this extension** (in Settings) erases all of the above at any time.
 
 See [PRIVACY.md](PRIVACY.md) for the full policy.

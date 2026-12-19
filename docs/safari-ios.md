@@ -1,6 +1,6 @@
 # Safari on iPhone and iPad
 
-Development version **0.1.3** shares TypeScript with Chromium and includes an iOS
+Development version **0.1.4** shares TypeScript with Chromium and includes an iOS
 Safari Web Extension wrapper. Personal use is the initial target. Enable website
 access in Safari; this extension cannot modify the native YouTube app.
 
@@ -113,6 +113,18 @@ Fixer**, then grant access on YouTube. Allow My Activity for Forget recent, and
 Google APIs for comment search. Sign in within Safari. The containing app includes
 these instructions. Chrome's settings/session are not transferred.
 
+## Build 7 verification — 2026-12-19
+
+Both the containing app and the extension report **0.1.4 (7)**. Native WebKit
+validation found the content and background scripts and reported zero errors.
+The signed build passed deep, strict signature verification. Device queries
+confirmed the same build on the physical **iPhone 17 Pro** and **13-inch M4
+iPad Pro**. Neither device's Safari interface was operated during this release.
+
+When the login-session build waited on a locked keychain, the configured Mac
+signing helper and Xcode succeeded in a single SSH session. Keep the unlock and
+build in the same session, with the unlock credential unset before Xcode runs.
+
 ## Build 6 verification — 2026-11-18
 
 StudioMac signed version **0.1.3 (6)**. Device app queries confirmed installation
@@ -180,9 +192,9 @@ explicit browser-control permission and were not run.
 - **Account routing for log Undo/Redo** was revised after build 6. New entries
   carry the originating account, slot and Brand ID. Replay checks the stored
   entry and fresh tab identity before submission. Older rows with no verifiable
-  owner remain visible and cannot be replayed from the log. Account routing,
-  playlist memory and reverse playback have offline coverage only. They have
-  yet to be installed on devices.
+  owner remain visible and cannot be replayed from the log. Build 7 installed
+  account routing, playlist memory and reverse playback on both devices.
+  Their behavior in Safari still needs a live check.
 - **Comment search durability:** results and scan position are held in the search
   page's memory. Safari discarding/reloading that tab loses them. Persisted
   checkpoints and explicit resume are not implemented.
