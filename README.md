@@ -4,9 +4,7 @@
   <p><b>Take back control of YouTube.</b> Tell it what you don't want, remember your Home topic, forget what you just watched, and search every comment on a video.</p>
 </div>
 
-<p align="center">
-  <img src="docs/images/feature-bar.png" width="640" alt="The Seth's YouTube Fixer button bar under a YouTube video" />
-</p>
+https://github.com/user-attachments/assets/9156cc08-05e1-445f-888d-88949f6a974f
 
 A free Chrome and Brave extension. No accounts, no tracking, no servers. Everything happens in your own browser.
 
@@ -18,6 +16,10 @@ covers installation and which features have been verified.
 ---
 
 ## What it does
+
+<p align="center">
+  <img src="docs/images/feature-bar.png" width="640" alt="The Seth's YouTube Fixer button bar under a YouTube video" />
+</p>
 
 ### Less like this
 
