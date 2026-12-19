@@ -1,4 +1,5 @@
-import { memberVideoState, MEMBER_VIDEO_CAP, type MemberVideoState } from '../common/members-only';
+import { isVideoId, memberVideoState, MEMBER_VIDEO_CAP, type MemberVideoState } from '../common/members-only';
+import { isPlaylistId, validIndex } from '../common/playlists';
 import { isChannelId } from '../common/channel-exceptions';
 import { pageRoots, isYouTubeDataRequest, parseYouTubeResponse } from '../common/youtube-page';
 
@@ -159,6 +160,9 @@ function extractTuples(root: any, membership?: MemberVideoState[]): any[] {
       if (channelGridOwners.size > 128) channelGridOwners.delete(channelGridOwners.keys().next().value!);
     }
     if (membership) {
+      if (o.playlistVideoListRenderer && location.pathname === '/playlist') {
+        reportPlaylistEnd(root, o.playlistVideoListRenderer);
+      }
       const member = memberVideoState(o, owner);
       if (member) membership.push(member);
     }
@@ -381,7 +385,11 @@ window.fetch = function (this: unknown, ...args: any[]) {
         res
           .clone()
           .text()
-          .then((text) => { captureFrom(parseYouTubeResponse(text)); readWatchContext(); })
+          .then((text) => {
+            const data = parseYouTubeResponse(text);
+            captureFrom(data);
+            readWatchContext(data);
+          })
           .catch(() => {});
       }).catch(() => {});
     }
@@ -409,7 +417,7 @@ if (typeof XMLHttpRequest !== 'undefined') {
         try {
           const data = this.responseType === 'json' ? this.response : parseYouTubeResponse(this.responseText);
           captureFrom(data);
-          readWatchContext();
+          readWatchContext(data);
         } catch { /* unsupported response, leave YouTube alone */ }
       }, { once: true });
     }
@@ -483,25 +491,103 @@ window.addEventListener('message', (e: MessageEvent) => {
 });
 
 // --- current watch-page context (works across SPA nav via the live player) ---
-// Play all and playlist thumbnails often omit &index. Only infer it when
-// the live player or the watch payload agrees with BOTH IDs in the URL.
-function currentPlaylistIndex(mp: any, videoId: string): number | undefined {
+// Watch payload indices and watchEndpoint.index are zero-based. Messages to the
+// isolated script use the one-based indices found in YouTube watch URLs.
+function playlistCount(value: unknown): number | undefined {
+  const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return validIndex(n) ? n : undefined;
+}
+
+function playlistItem(row: any, listId: string, index: number) {
+  if (!validIndex(index)) return;
+  const item = row?.playlistPanelVideoRenderer ?? row?.playlistVideoRenderer ??
+    row?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
+  const endpoint = item?.navigationEndpoint?.watchEndpoint;
+  const videoId = typeof row === 'string' ? row : item?.videoId;
+  if (!isVideoId(videoId) || item?.isPlayable === false ||
+      (endpoint?.playlistId != null && endpoint.playlistId !== listId) ||
+      (endpoint?.videoId != null && endpoint.videoId !== videoId) ||
+      (endpoint?.index != null && endpoint.index !== index - 1)) return;
+  return { videoId, index };
+}
+
+// Reuse the existing page traversal. A page of rows with no verified count
+// (or with a continuation) is insufficient evidence of the end of a playlist.
+function reportPlaylistEnd(root: any, list: any): void {
   const listId = new URLSearchParams(location.search).get('list');
-  if (!listId) return;
+  const header = (root?.response ?? root)?.header?.playlistHeaderRenderer;
+  if (!isPlaylistId(listId) || (list.playlistId ?? header?.playlistId) !== listId ||
+      (header?.playlistId && header.playlistId !== listId) || list.continuations?.length) return;
+  const headerCount = playlistCount(header?.videoCount ??
+    header?.numVideosText?.runs?.[0]?.text ?? header?.numVideosText?.simpleText);
+  const count = playlistCount(list.totalVideos) ?? headerCount;
+  const rows = list.contents;
+  if (!count || (headerCount && count !== headerCount) || !Array.isArray(rows) || rows.length !== count ||
+      !rows.every((row, i) => row?.playlistVideoRenderer && playlistItem(row, listId, i + 1))) return;
+  const last = playlistItem(rows[count - 1], listId, count);
+  if (last) post('PLAYLIST_END', { listId, ...last });
+}
+
+function watchPlaylist(mp: any, videoId: string, observed?: any, roots?: any[]) {
+  const params = new URLSearchParams(location.search);
+  const listId = params.get('list');
+  if (location.pathname !== '/watch' || !isPlaylistId(listId) || !isVideoId(videoId)) return;
+  const sources = Array.isArray(observed) ? [...observed] : [observed];
+  sources.push(...(roots ?? liveRoots()));
+  let index: number | undefined, total: number | undefined;
+  let rows: any[] = [], offset = 0;
+  for (const source of sources) {
+    const data = source?.response ?? source;
+    if (!data || (data === (window as any).ytInitialData && location.pathname + location.search !== initialRoute)) continue;
+    const results = data.contents?.twoColumnWatchNextResults ?? data.contents?.singleColumnWatchNextResults;
+    const list = results?.playlist?.playlist;
+    const current = data.currentVideoEndpoint?.watchEndpoint;
+    if (list?.playlistId !== listId || (current?.playlistId && current.playlistId !== listId) ||
+        (current?.videoId && current.videoId !== videoId) || !Number.isInteger(list.currentIndex)) continue;
+    const local = list.localCurrentIndex ?? list.currentIndex;
+    const n = list.currentIndex + 1;
+    const items = Array.isArray(list.contents) ? list.contents : [];
+    const size = playlistCount(list.totalVideos);
+    if (!validIndex(n) || !Number.isInteger(local) || local < 0 || local >= n || (size && n > size)) continue;
+    if (items.length ? playlistItem(items[local], listId, n)?.videoId !== videoId : current?.videoId !== videoId) continue;
+    index = n;
+    offset = list.currentIndex - local;
+    rows = items;
+    total = size;
+    break;
+  }
+
+  // A player array can be a sliding window. Align it on the actual current
+  // video, and only use its length as a bound, never as a playlist total.
+  let playerRows: string[] = [], playerOffset = 0;
   try {
     if (mp?.getPlaylistId?.() === listId) {
       const i = mp.getPlaylistIndex?.();
-      if (Number.isInteger(i) && i >= 0 && mp.getPlaylist?.()?.[i] === videoId) return i + 1;
+      const items = mp.getPlaylist?.();
+      const urlIndex = playlistCount(params.get('index'));
+      if (typeof i === 'number' && Number.isInteger(i) && validIndex(i + 1) && Array.isArray(items) && items[i] === videoId &&
+          (index ? i === index - 1 || i === index - 1 - offset : !urlIndex || i === urlIndex - 1)) {
+        index ??= i + 1;
+        playerOffset = index - i - 1;
+        playerRows = items;
+      }
     }
-    const data = (document.querySelector('ytd-watch-flexy') as any)?.data ?? (window as any).ytInitialData;
-    const results = data?.contents?.twoColumnWatchNextResults ?? data?.contents?.singleColumnWatchNextResults;
-    const list = results?.playlist?.playlist;
-    if (list?.playlistId === listId && data?.currentVideoEndpoint?.watchEndpoint?.videoId === videoId &&
-        Number.isInteger(list.currentIndex) && list.currentIndex >= 0) return list.currentIndex + 1;
   } catch { /* player not hydrated yet */ }
+  if (!index) return;
+  const at = (n: number) => {
+    if (total && n > total) return;
+    return playlistItem(rows[n - offset - 1] ?? playerRows[n - playerOffset - 1], listId, n);
+  };
+  const last = total && offset + rows.length <= total && playerOffset + playerRows.length <= total
+    ? at(total) : undefined;
+  return {
+    playlistId: listId, playlistIndex: index,
+    playlistPrevious: at(index - 1), playlistNext: at(index + 1),
+    playlistLast: last,
+  };
 }
 
-function readWatchContext(): void {
+function readWatchContext(observed?: any, roots?: any[]): void {
   try {
     const mp: any = document.getElementById('movie_player');
     const videoId = new URLSearchParams(location.search).get('v');
@@ -510,7 +596,7 @@ function readWatchContext(): void {
     if (vd) {
       post('WATCH_CONTEXT', {
         videoId: vd.videoId,
-        playlistIndex: currentPlaylistIndex(mp, vd.videoId),
+        ...watchPlaylist(mp, vd.videoId, observed, roots),
         channelId: vd.channelId,
         channelName: vd.author,
         title: vd.title,
@@ -621,8 +707,9 @@ function onNavigate(): void {
   if (navigationTimer) clearInterval(navigationTimer);
   let tries = 0;
   const tick = () => {
-    for (const root of liveRoots()) captureFrom(root);
-    readWatchContext();
+    const roots = liveRoots();
+    for (const root of roots) captureFrom(root);
+    readWatchContext(undefined, roots);
     readHistoryInfo();
     postConfig();
   };

@@ -23,6 +23,7 @@ YouTube. Personal project; owner is Seth. Main features:
    player so it can be compared against the video, then close it to return to playback.
 7. **Hide members-only videos** — optional local filtering of cards with YouTube's explicit membership badge.
 8. **Remember playlist position** — resume the last played video locally when opening a playlist at its first entry.
+9. **Reverse playback** — play toward video 1, keeping the direction local to each account and playlist.
 
 The two feedback buttons work by capturing YouTube's internal feedback endpoints from
 recommendation cards and replaying them — **never fabricated**. They stay grayed (but still
@@ -33,9 +34,10 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **Reverse playback (2026-12-19)** — [Playlist controls](docs/playlist-memory.md#reverse-playback) cover **Play in reverse** on the overview, **Reverse** on the toolbar (under **More** in compact layouts), player controls and Shift+N/P. `src/content/playlist-reverse.ts` uses matching watch data or panel rows. Never assume the last loaded row ends the list. Keep `syf.reversedPlaylists` independent of position memory and clear both on extension reset.
 - **Playlist memory (2026-12-19)** — [docs/playlist-memory.md](docs/playlist-memory.md) covers automatic resume, the playlist-page link, account scoping, live settings and the 200-position cap. Never override a deliberate row selection or assume a missing index means the first video.
 - **Reliability pass (2026-12-19)** — feedback state follows the current video and mounted controls. Log replay verifies the row and fresh tab owner. Storage reads wait for queued writes. Chromium Forget recent deletes only the confirmed snapshot. [Comment search](docs/comment-search.md) can stop, resume and retry inside a page. Thumbnail overlays survive tab switches.
-- **Validation (2026-12-19)** — TypeScript, 129 offline tests, both release-mode web bundles and the local Chromium ZIP passed. No live browser, account writes, native builds, device installs or publication for this pass. [store-assets/seths-youtube-fixer.mp4](store-assets/seths-youtube-fixer.mp4) is the 20-second square promo with music and effects, outside extension bundles.
+- **Validation (2026-12-19)** — TypeScript, 164 offline tests, both release-mode web bundles and the local Chromium ZIP passed. No live browser, account writes, native builds, device installs or publication for this pass. [store-assets/seths-youtube-fixer.mp4](store-assets/seths-youtube-fixer.mp4) is the 20-second square promo with music and effects, outside extension bundles.
 - **Safari comment links (2026-11-18, iOS build 6):** Search matches open a per-tab desktop YouTube watch link and reveal the exact comment or reply by its timestamp permalink. See `docs/comment-search.md` for simulator verification and `docs/safari-ios.md` for the verified iPhone and iPad Pro installs.
 - **Home category navigation fix (2026-11-14):** `docs/home-topic-chip.md` covers removal of forced restore scrolling, which can clip earlier categories without updating YouTube's left arrow. Native clicks still restore offscreen chips; offline regression coverage added, live verification pending.
 - **README icon sync (2026-11-11):** `docs/images/icon128.png` now uses the approved play/wrench artwork. `scripts/export-icons.ps1` includes this README asset so future exports keep it identical to the 128px extension icon.

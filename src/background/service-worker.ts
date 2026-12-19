@@ -19,6 +19,7 @@ import {
   ALL_STORAGE_KEYS,
   ACCOUNT_KEY,
   PLAYLISTS_KEY,
+  REVERSED_PLAYLISTS_KEY,
   QUOTA_KEY,
   DEFAULT_DAILY_QUOTA,
   type SyfMessage,
@@ -32,7 +33,7 @@ import {
 } from '../common/messages';
 import { isChannelId, resolveMemberChannel, type MemberChannelException } from '../common/channel-exceptions';
 import { IS_SAFARI, COMMENT_TABS, openCommentSearch } from '../common/platform';
-import { playlistPositions, validPosition, MAX_PLAYLISTS } from '../common/playlists';
+import { playlistPositions, reversedPlaylists, validPlaylistKey, validPosition, MAX_PLAYLISTS } from '../common/playlists';
 
 chrome.runtime.onInstalled.addListener((details) => {
   console.log('[SYF] installed:', details.reason);
@@ -806,6 +807,20 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
 
     case 'SYF_CLEAR_PLAYLISTS':
       enqueue(() => chrome.storage.local.remove([PLAYLISTS_KEY])).then(() => sendResponse({ ok: true }), storageError);
+      return true;
+
+    case 'SYF_SET_PLAYLIST_REVERSE':
+      if (!validPlaylistKey(msg) || typeof msg.reverse !== 'boolean') {
+        sendResponse({ ok: false });
+        return false;
+      }
+      enqueue(async () => {
+        const { account, listId, reverse } = msg;
+        const stored = await chrome.storage.local.get(REVERSED_PLAYLISTS_KEY);
+        const keys = reversedPlaylists(stored[REVERSED_PLAYLISTS_KEY]).filter(p => p.listId !== listId || p.account !== account);
+        if (reverse) keys.unshift({ account, listId });
+        await chrome.storage.local.set({ [REVERSED_PLAYLISTS_KEY]: keys.slice(0, MAX_PLAYLISTS) });
+      }).then(() => sendResponse({ ok: true }), storageError);
       return true;
 
     case 'SYF_PATCH_SETTINGS': {

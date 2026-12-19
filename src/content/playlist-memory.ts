@@ -1,17 +1,10 @@
 import { PLAYLISTS_KEY, type SyfMessage } from '../common/messages';
 import { isPlaylistId, playlistPositions, validIndex, type PlaylistPosition } from '../common/playlists';
 import { isVideoId } from '../common/members-only';
+import { PlaylistReverse, mainVideo, watchLink, playlistUrl, LIST_ROWS, PANEL_ROWS, type PlaylistWatch } from './playlist-reverse';
 
-const ROW = 'ytd-playlist-video-renderer, ytm-playlist-video-renderer, ytd-playlist-panel-video-renderer, ytm-playlist-panel-video-renderer';
+const ROW = LIST_ROWS + ', ' + PANEL_ROWS;
 const RESUME_ID = 'syf-playlist-resume';
-const LIST_ROWS = 'ytd-playlist-video-renderer, ytm-playlist-video-renderer';
-
-function watchLink(link: Element): URLSearchParams | undefined {
-  try {
-    const url = new URL(link.getAttribute('href')!, location.href);
-    if (url.origin === location.origin && url.pathname === '/watch') return url.searchParams;
-  } catch { /* ignore malformed links */ }
-}
 
 // Some mobile players do not expose the desktop playlist methods. Use an
 // explicitly selected panel row only if the link identifies this exact item.
@@ -25,20 +18,11 @@ function selectedIndex(listId: string, videoId: string): number | undefined {
   }
 }
 
-function resumeUrl(p: PlaylistPosition): URL {
-  const url = new URL('/watch', location.origin);
-  url.searchParams.set('v', p.videoId);
-  url.searchParams.set('list', p.listId);
-  if (p.index) url.searchParams.set('index', String(p.index));
-  const slot = new URL(location.href).searchParams.get('authuser');
-  if (slot && /^\d+$/.test(slot)) url.searchParams.set('authuser', slot);
-  return url;
-}
-
 // One visit per list/video pair. YouTube changes unrelated parameters during
 // playback and emits several context messages per navigation.
 export class PlaylistMemory {
-  private enabled = false;
+  private readonly reverse = new PlaylistReverse(() => this.update());
+  private enabled?: boolean;
   private positions?: PlaylistPosition[];
   private account?: string;
   private route = '';
@@ -79,10 +63,7 @@ export class PlaylistMemory {
     // A preloaded page, ad or thumbnail preview isn't a watched entry.
     const playback = (e: Event) => {
       if (this.handled || !this.enabled || !this.hasContext || !this.videoId) return;
-      const video = e.target as HTMLVideoElement;
-      if (video?.tagName !== 'VIDEO' || video.paused || video.ended ||
-          !video.closest('#movie_player, #player, .player-container, #player-container-inner') ||
-          video.closest('.ad-showing, .ad-interrupting')) return;
+      if (!mainVideo(e.target) || e.target.paused || e.target.ended) return;
       this.update(true);
     };
     document.addEventListener('playing', playback, true);
@@ -104,12 +85,19 @@ export class PlaylistMemory {
     this.update();
   }
 
-  watch(videoId: string, index: unknown): void {
+  playlistEnd(data: { listId: string; videoId: string; index: number }): void {
     this.update();
-    if (this.videoId !== videoId || !this.listId || this.handled) return;
+    this.reverse.playlistEnd(data);
+  }
+
+  watch(data: PlaylistWatch): void {
+    this.update();
+    if (this.videoId !== data.videoId || !this.listId ||
+        (data.playlistId && data.playlistId !== this.listId)) return;
     this.hasContext = true;
-    if (validIndex(index)) this.index = index;
-    else this.index ??= selectedIndex(this.listId, videoId);
+    if (validIndex(data.playlistIndex)) this.index = data.playlistIndex;
+    else this.index ??= selectedIndex(this.listId, data.videoId);
+    this.reverse.watch(data);
     this.update();
   }
 
@@ -139,25 +127,27 @@ export class PlaylistMemory {
       this.shown = undefined;
       document.getElementById(RESUME_ID)?.remove();
     }
-    if (!route || !this.enabled || !this.positions || !this.account) {
+    const n = Number(q.get('index'));
+    const index = this.index ?? (validIndex(n) ? n : undefined);
+    this.reverse.sync(this.account, this.listId, this.videoId, index);
+    if (!route || this.enabled === undefined || !this.positions || !this.account || (isList && !this.enabled)) {
       if (this.shown) { document.getElementById(RESUME_ID)?.remove(); this.shown = undefined; }
       return;
     }
     if (this.handled) return;
-    const saved = this.positions.find(p => p.listId === list && p.account === this.account);
+    const saved = this.enabled ? this.positions.find(p => p.listId === list && p.account === this.account) : undefined;
     if (isList) {
       this.showResume(saved);
       return;
     }
-    const n = Number(q.get('index'));
-    const index = this.index ?? (validIndex(n) ? n : undefined);
-    if (this.allowAuto && saved && saved.videoId !== video && index === 1 &&
+    const start = saved ?? this.reverse.startItem;
+    if (this.allowAuto && start && start.videoId !== video && this.listId && index === 1 &&
         (!q.has('index') || n === 1) && Date.now() - this.enteredAt < 8000) {
       this.handled = true;
-      location.replace(resumeUrl(saved).href);
+      location.replace(playlistUrl(this.listId, start.videoId, start.index).href);
       return;
     }
-    if (!playing || !this.hasContext || !this.videoId || !this.listId) return;
+    if (!this.enabled || !playing || !this.hasContext || !this.videoId || !this.listId) return;
     // Wait briefly for a missing index on a possible Play all URL. Never
     // guess that an unnumbered link to an arbitrary video means position one.
     if (!index && Date.now() - this.enteredAt < 4500) return;
@@ -179,7 +169,7 @@ export class PlaylistMemory {
       const box = document.createElement('div');
       box.id = RESUME_ID;
       const link = document.createElement('a');
-      link.href = resumeUrl(saved).href;
+      link.href = playlistUrl(saved.listId, saved.videoId, saved.index).href;
       link.textContent = saved.index ? '▶ Resume at video ' + saved.index : '▶ Resume playlist';
       const close = document.createElement('button');
       close.type = 'button';
@@ -200,7 +190,7 @@ export class PlaylistMemory {
       const index = Number(params.get('index'));
       const resume = document.querySelector<HTMLAnchorElement>('#' + RESUME_ID + ' a');
       if (resume && validIndex(index) && saved.index !== index) {
-        resume.href = resumeUrl({ ...saved, index }).href;
+        resume.href = playlistUrl(saved.listId, saved.videoId, index).href;
         resume.textContent = '▶ Resume at video ' + index;
       }
       this.scrolled = true;

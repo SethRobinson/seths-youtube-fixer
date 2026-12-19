@@ -9,6 +9,9 @@ import { parseHTML } from 'linkedom';
 const first = 'abcdefghijk', second = '01234567890', later = 'lmnopqrstuv';
 const listId = 'PLgarden';
 const saved = { account: 'one', listId, videoId: later, index: 8 };
+const entries = [first, second, later];
+const reversed = [{ account: 'one', listId }];
+const directionKey = 'syf.reversedPlaylists';
 const list = '/playlist?list=' + listId;
 const watch = (v, i, id = listId) => `/watch?v=${v}&list=${id}` + (i ? '&index=' + i : '');
 
@@ -20,18 +23,24 @@ async function compile(file, safari) {
 }
 
 async function openPage({ safari, content, bridge }, path, {
-  positions = [saved], settings = {}, navigation = 'navigate',
+  positions = [saved], settings = {}, navigation = 'navigate', directions = [], directionWrite,
 } = {}) {
   const origin = safari ? 'https://m.youtube.com' : 'https://www.youtube.com';
   const host = safari ? '<ytm-app><ytm-slim-video-metadata-renderer></ytm-slim-video-metadata-renderer></ytm-app>'
     : '<ytd-watch-flexy><ytd-watch-metadata></ytd-watch-metadata></ytd-watch-flexy>';
   const { document, window: dom } = parseHTML(`<html><body>${host}
-    <div id="movie_player"><video></video></div><video id="preview"></video></body></html>`);
+    <div id="movie_player"><video></video><button class="ytp-next-button"></button>
+    <button class="ytp-prev-button"></button></div><video id="preview"></video><input></body></html>`);
   const player = document.querySelector('#movie_player');
   const video = player.querySelector('video');
   const location = new URL(path, origin);
   const redirects = [], saves = [], scrolls = [], frames = [], changes = [];
-  const values = { 'syf.playlists': positions, 'syf.settings': settings };
+  const assignments = [], preferences = [];
+  const values = { 'syf.playlists': positions, 'syf.settings': settings, [directionKey]: directions };
+  function change(key, newValue) {
+    values[key] = newValue;
+    for (const fn of changes) fn({ [key]: { newValue: structuredClone(newValue) } }, 'local');
+  }
   const listeners = {};
   const emit = (name, event) => { for (const fn of listeners[name] ?? []) fn(event); };
   const config = { INNERTUBE_API_KEY: 'fixture', INNERTUBE_CONTEXT: {}, DATASYNC_ID: 'one', SESSION_INDEX: '2' };
@@ -42,11 +51,20 @@ async function openPage({ safari, content, bridge }, path, {
     performance: { getEntriesByType() { return [{ type: navigation }]; } },
   };
   location.replace = (url) => redirects.push(url);
+  location.assign = (url) => assignments.push(url);
   const chrome = {
     storage: { local: { async get(key) { return structuredClone({ [key]: values[key] }); } },
       onChanged: { addListener(fn) { changes.push(fn); } } },
     runtime: { id: 'test', onMessage: { addListener() {} }, async sendMessage(msg) {
       if (msg.type === 'SYF_SAVE_PLAYLIST') saves.push(structuredClone(msg.position));
+      if (msg.type === 'SYF_SET_PLAYLIST_REVERSE') {
+        preferences.push(structuredClone(msg));
+        if (directionWrite) await directionWrite;
+        const { account, listId, reverse } = msg;
+        const keys = (values[directionKey] ?? []).filter((p) => p.listId !== listId || p.account !== account);
+        if (reverse) keys.push({ account, listId });
+        change(directionKey, keys);
+      }
       return { ok: true };
     } },
   };
@@ -68,8 +86,9 @@ async function openPage({ safari, content, bridge }, path, {
   vm.runInNewContext(content, { ...globals, chrome });
   await render();
   return {
-    document, origin, player, video, saves, scrolls, redirects,
+    document, origin, player, video, saves, scrolls, redirects, assignments, preferences, change, render,
     resume: () => document.querySelector('#syf-playlist-resume a'),
+    reverse: () => document.querySelector('#syf-bar button[data-action="reverse"]'),
     async navigate(path, event = 'yt-navigate-finish') {
       location.href = new URL(path, origin).href;
       await render(event);
@@ -79,14 +98,34 @@ async function openPage({ safari, content, bridge }, path, {
       window.ytInitialPlayerResponse = { videoDetails: { videoId } };
       await render('yt-navigate-finish');
     },
-    watchData(videoId, currentIndex) {
+    watchData(videoId, currentIndex, videos) {
       const key = safari ? 'singleColumnWatchNextResults' : 'twoColumnWatchNextResults';
+      const playlist = { playlistId: listId, currentIndex, totalVideos: videos?.length,
+        contents: videos?.map((videoId) => ({ playlistPanelVideoRenderer: { videoId } })) };
       const data = {
         currentVideoEndpoint: { watchEndpoint: { videoId } },
-        contents: { [key]: { playlist: { playlist: { playlistId: listId, currentIndex } } } },
+        contents: { [key]: { playlist: { playlist } } },
       };
       if (safari) window.ytInitialData = data;
       else document.querySelector('ytd-watch-flexy').data = data;
+    },
+    async play(index) {
+      const id = entries[index - 1];
+      player.getPlaylistId = () => listId;
+      player.getPlaylistIndex = () => index - 1;
+      player.getPlaylist = () => entries;
+      this.watchData(id, index - 1, entries);
+      await this.context(id);
+      video.ended = false;
+      this.fire('playing');
+    },
+    async overview() {
+      entries.forEach((id, i) => this.row(watch(id, i + 1)));
+      window.ytInitialData = { contents: { playlistVideoListRenderer: {
+        playlistId: listId, totalVideos: entries.length,
+        contents: entries.map((videoId) => ({ playlistVideoRenderer: { videoId } })),
+      } } };
+      await render('yt-navigate-finish');
     },
     row(path) {
       const row = document.createElement((safari ? 'ytm' : 'ytd') + '-playlist-video-renderer');
@@ -96,19 +135,252 @@ async function openPage({ safari, content, bridge }, path, {
       document.body.append(row);
       return row;
     },
-    change(key, newValue) {
-      values[key] = newValue;
-      for (const fn of changes) fn({ [key]: { newValue: structuredClone(newValue) } }, 'local');
-    },
     advance(ms) { time += ms; },
-    fire(type, target = video) { target.dispatchEvent(new dom.Event(type, { bubbles: true })); },
+    fire(type, target = video, fields = {}) {
+      const event = Object.assign(new dom.Event(type, { bubbles: true, cancelable: true }), fields);
+      target.dispatchEvent(event);
+      return event;
+    },
+    end(target = video) {
+      target.ended = true;
+      return this.fire('ended', target);
+    },
+    shortcut(key, target = document.body) {
+      return this.fire('keydown', target, { shiftKey: true, key, code: 'Key' + key });
+    },
   };
+}
+
+function assertDestination(page, index) {
+  assert.equal(page.assignments.length, 1);
+  const url = new URL(page.assignments[0], page.origin);
+  assert.equal(url.origin, page.origin);
+  assert.equal(url.pathname, '/watch');
+  assert.equal(url.searchParams.get('v'), entries[index - 1]);
+  assert.equal(url.searchParams.get('list'), listId);
+  assert.equal(url.searchParams.get('index'), String(index));
+  if (index === 1) assert.equal(url.searchParams.get('t'), '0s');
+  return url;
 }
 
 for (const safari of [false, true]) {
   const [content, bridge] = await Promise.all(['youtube', 'page-bridge'].map((name) => compile(name, safari)));
   const browser = safari ? 'Mobile Safari' : 'Chromium';
   const open = (path, options) => openPage({ safari, content, bridge }, path, options);
+
+  test(`${browser} Reverse follows the playlist from 3 to 2 to 1 and stops without looping`, async () => {
+    const page = await open(watch(later, 3) + '&authuser=2', { positions: [] });
+    await page.play(3);
+    const toggle = page.reverse();
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    if (safari) assert.ok(toggle.closest('details.syf-more'));
+    toggle.click();
+    await page.render();
+    assert.deepEqual(page.preferences, [{ type: 'SYF_SET_PLAYLIST_REVERSE', ...reversed[0], reverse: true }]);
+    assert.equal(page.reverse().getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(page.assignments, []);
+    page.end();
+    page.end(); // duplicate event during navigation
+    const next = assertDestination(page, 2);
+    assert.equal(next.searchParams.get('authuser'), '2');
+
+    // Each assignment creates a new document. The last saved position may
+    // point at the preceding video until the destination begins playing.
+    const middle = await open(next.href, { directions: reversed, positions: page.saves });
+    await middle.play(2);
+    assert.equal(middle.reverse().getAttribute('aria-pressed'), 'true');
+    middle.end();
+    const final = await open(assertDestination(middle, 1).href, { directions: reversed, positions: middle.saves });
+    await final.play(1);
+    let advanced = false;
+    final.document.addEventListener('ended', () => { advanced = true; }, true);
+    final.end();
+    assert.equal(advanced, false, 'do not pass the last ended event to the forward autoplay handler');
+    assert.deepEqual(final.assignments, []);
+    assert.deepEqual(final.redirects, []);
+    assert.equal(final.saves[0].videoId, first);
+  });
+
+  test(`${browser} enabling Reverse on the overview or first video starts at the verified last entry`, async () => {
+    const overview = await open(list, { positions: [] });
+    await overview.overview();
+    const toggle = overview.document.querySelector('#syf-playlist-reverse');
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    toggle.click();
+    await overview.render();
+    assert.equal(overview.preferences[0].reverse, true);
+    assertDestination(overview, 3);
+
+    const page = await open(watch(first, 1), { positions: [] });
+    await page.play(1);
+    page.reverse().click();
+    await page.render();
+    assertDestination(page, 3);
+  });
+
+  test(`${browser} Reverse never treats the final visible row of a partial playlist as the last video`, async () => {
+    const page = await open(list, { positions: [] });
+    page.row(watch(first, 1));
+    page.row(watch(second, 2));
+    await page.navigate(list);
+    const toggle = page.document.getElementById('syf-playlist-reverse');
+    toggle.click();
+    await page.render();
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(page.assignments, []);
+    assert.deepEqual(page.redirects, []);
+    page.row(watch(later, 3)).querySelector('a').click();
+    await page.navigate(watch(later, 3));
+    await page.play(3);
+    page.end();
+    assertDestination(page, 2);
+  });
+
+  test(`${browser} Reverse pauses for a selection if the position or previous video is unknown`, async () => {
+    for (const index of [undefined, 3]) {
+      const page = await open(watch(later, index), { directions: reversed });
+      await page.context(later);
+      let advanced = false;
+      page.document.addEventListener('ended', () => { advanced = true; }, true);
+      page.end();
+      assert.equal(advanced, false);
+      assert.match(page.document.getElementById('syf-toast').textContent, /Pick a/);
+      assert.deepEqual(page.assignments, []);
+    }
+  });
+
+  test(`${browser} Reverse follows a native panel row when the player has no neighbor data`, async () => {
+    const page = await open(watch(later, 3), { directions: reversed });
+    const clicks = [];
+    function addRow(path) {
+      const row = page.document.createElement((safari ? 'ytm' : 'ytd') + '-playlist-panel-video-renderer');
+      row.innerHTML = `<a href="${path}">Watch</a>`;
+      row.querySelector('a').addEventListener('click', () => clicks.push(path));
+      page.document.body.append(row);
+      return row;
+    }
+    addRow(watch(first, 2)).hidden = true;
+    addRow(watch(first, 2, 'PLother'));
+    addRow(watch(second, 2));
+    await page.context(later);
+    page.fire('playing');
+    page.end();
+    assert.deepEqual(clicks, [watch(second, 2)]);
+    assert.deepEqual(page.assignments, []);
+    assert.deepEqual(page.redirects, []);
+  });
+
+  test(`${browser} reversed player controls and shortcuts work with position memory off and ignore typing`, async () => {
+    for (const [button, key, destination] of [['next', 'N', 1], ['prev', 'P', 3]]) {
+      for (const useKey of [true, false]) {
+        const page = await open(watch(second, 2), { settings: { rememberPlaylists: false }, directions: reversed });
+        await page.play(2);
+        assert.deepEqual(page.saves, []);
+        const typing = page.shortcut(key, page.document.querySelector('input'));
+        assert.equal(typing.defaultPrevented, false);
+        assert.deepEqual(page.assignments, []);
+        const event = useKey ? page.shortcut(key)
+          : page.fire('click', page.player.querySelector('.ytp-' + button + '-button'), { button: 0 });
+        assert.equal(event.defaultPrevented, true);
+        assertDestination(page, destination);
+      }
+    }
+  });
+
+  test(`${browser} a remembered direction starts Play all at the end unless a video was chosen`, async () => {
+    for (const rememberPlaylists of [true, false]) {
+      const options = { directions: reversed, positions: [], settings: { rememberPlaylists } };
+      const page = await open(watch(first, 1), options);
+      await page.play(1);
+      assert.deepEqual(page.redirects, [page.origin + watch(later, 3)]);
+      assert.deepEqual(page.saves, []);
+      const direct = await open(list, options);
+      direct.row(watch(first, 1)).querySelector('a').click();
+      await direct.navigate(watch(first, 1));
+      await direct.play(1);
+      assert.deepEqual(direct.redirects, []);
+      assert.deepEqual(direct.assignments, []);
+    }
+  });
+
+  test(`${browser} a saved position still resumes in reverse order`, async () => {
+    const positions = [{ ...saved, videoId: second, index: 2 }];
+    const page = await open(watch(first, 1), { directions: reversed, positions });
+    await page.play(1);
+    assert.deepEqual(page.redirects, [page.origin + watch(second, 2)]);
+    assert.deepEqual(page.assignments, []);
+    const resumed = await open(page.redirects[0], { directions: reversed, positions });
+    await resumed.play(2);
+    resumed.end();
+    assertDestination(resumed, 1);
+  });
+
+  test(`${browser} Reverse follows the active account, list and live preference changes`, async () => {
+    const page = await open(watch(second, 2), { directions: [...reversed, { account: 'two', listId: 'PLother' }] });
+    await page.play(2);
+    assert.equal(page.reverse().getAttribute('aria-pressed'), 'true');
+    await page.account('two');
+    assert.equal(page.reverse().getAttribute('aria-pressed'), 'false');
+    page.change(directionKey, [{ account: 'two', listId }]);
+    await page.render();
+    assert.equal(page.reverse().getAttribute('aria-pressed'), 'true');
+    page.reverse().click();
+    await page.render();
+    assert.deepEqual(page.preferences, [{ type: 'SYF_SET_PLAYLIST_REVERSE', account: 'two', listId, reverse: false }]);
+    assert.equal(page.reverse().getAttribute('aria-pressed'), 'false');
+    page.end();
+    assert.deepEqual(page.assignments, []);
+  });
+
+  test(`${browser} a delayed Reverse response cannot move a new video or leave controls on unrelated pages`, async () => {
+    let finish;
+    const directionWrite = new Promise((resolve) => { finish = resolve; });
+    const page = await open(list, { positions: [], directionWrite });
+    await page.overview();
+    page.document.getElementById('syf-playlist-reverse').click();
+    assert.equal(page.preferences.length, 1);
+    await page.navigate(watch(first, 1));
+    await page.play(1);
+    assert.equal(page.document.getElementById('syf-playlist-reverse'), null);
+    finish();
+    await page.render();
+    assert.equal(page.reverse().getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(page.assignments, []);
+    await page.navigate('/watch?v=' + second);
+    assert.equal(page.reverse(), null);
+    assert.equal(page.shortcut('P').defaultPrevented, false);
+    assert.deepEqual(page.assignments, []);
+  });
+
+  test(`${browser} Reverse ignores ads, preview endings and non-playlist or shuffled routes`, async () => {
+    const page = await open(watch(second, 2), { directions: reversed });
+    await page.play(2);
+    page.end(page.document.querySelector('#preview'));
+    page.video.loop = true;
+    page.end();
+    page.video.loop = false;
+    const shuffle = page.document.createElement('button');
+    shuffle.className = 'ytp-shuffle-button';
+    shuffle.setAttribute('aria-pressed', 'true');
+    page.player.append(shuffle);
+    page.end();
+    shuffle.remove();
+    page.player.classList.add('ad-showing');
+    page.end();
+    assert.deepEqual(page.assignments, []);
+    page.player.classList.remove('ad-showing');
+    page.end();
+    assertDestination(page, 1);
+    for (const path of ['/watch?v=' + second, watch(second, 2) + '&shuffle=1', watch(second, 2, 'RDmix')]) {
+      const ordinary = await open(path, { directions: reversed });
+      await ordinary.play(2);
+      assert.equal(ordinary.reverse(), null, path);
+      ordinary.end();
+      assert.deepEqual(ordinary.assignments, [], path);
+      assert.equal(ordinary.shortcut('N').defaultPrevented, false, path);
+      assert.deepEqual(ordinary.assignments, [], path);
+    }
+  });
 
   test(`${browser} reopens a playlist at the saved entry once and preserves the account slot`, async () => {
     const page = await open(watch(first, 1) + '&authuser=2');

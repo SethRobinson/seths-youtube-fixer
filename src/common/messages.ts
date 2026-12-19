@@ -2,7 +2,7 @@
 import { FEEDBACK_KEY, ACTIONLOG_KEY, DEFAULT_CACHE_CAP } from './feedback';
 import type { CaptureItem, FeedbackStats, FeedbackType, ActionLogEntry, FeedbackOwner } from './feedback';
 import type { MemberChannelException } from './channel-exceptions';
-import type { PlaylistPosition } from './playlists';
+import type { PlaylistKey, PlaylistPosition } from './playlists';
 
 export interface NewActionInput {
   owner?: FeedbackOwner;
@@ -43,6 +43,7 @@ export type SyfMessage =
   | { type: 'SYF_PATCH_SETTINGS'; patch: Partial<SyfSettings> }
   | { type: 'SYF_SAVE_PLAYLIST'; position: PlaylistPosition }
   | { type: 'SYF_CLEAR_PLAYLISTS' }
+  | ({ type: 'SYF_SET_PLAYLIST_REVERSE'; reverse: boolean } & PlaylistKey)
   | { type: 'SYF_ADD_MEMBER_EXCEPTION'; input: string }
   | { type: 'SYF_REMOVE_MEMBER_EXCEPTION'; channelId: string }
   | { type: 'SYF_OPEN_COMMENT_SEARCH'; videoId: string; title?: string; expiresAt?: number }
@@ -149,6 +150,7 @@ export interface RepliesPageResult {
 
 export const SETTINGS_KEY = 'syf.settings';
 export const PLAYLISTS_KEY = 'syf.playlists';
+export const REVERSED_PLAYLISTS_KEY = 'syf.reversedPlaylists';
 
 // "Find in comments" scan cap: how many comments (incl. replies) a single scan loads before
 // pausing for "Load more". Comments are NOT persisted (held in memory only while the window is
@@ -221,4 +223,6 @@ export const DEFAULT_SETTINGS: SyfSettings = {
 };
 
 // Storage keys cleared by "Reset data for this extension".
-export const ALL_STORAGE_KEYS = [FEEDBACK_KEY, ACTIONLOG_KEY, SETTINGS_KEY, QUOTA_KEY, ACCOUNT_KEY, PLAYLISTS_KEY];
+export const ALL_STORAGE_KEYS = [
+  FEEDBACK_KEY, ACTIONLOG_KEY, SETTINGS_KEY, QUOTA_KEY, ACCOUNT_KEY, PLAYLISTS_KEY, REVERSED_PLAYLISTS_KEY,
+];

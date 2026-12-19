@@ -1,8 +1,11 @@
 import { isVideoId } from './members-only';
 
-export interface PlaylistPosition {
+export interface PlaylistKey {
   account: string;
   listId: string;
+}
+
+export interface PlaylistPosition extends PlaylistKey {
   videoId: string;
   index?: number; // one-based, as in a watch URL
 }
@@ -18,11 +21,20 @@ export function validIndex(index: unknown): index is number {
   return typeof index === 'number' && Number.isInteger(index) && index > 0 && index <= 100_000;
 }
 
+export function validPlaylistKey(p: any): p is PlaylistKey {
+  return typeof p?.account === 'string' && p.account.length <= 256 && !!p.account.trim() && isPlaylistId(p.listId);
+}
+
 export function validPosition(p: any): p is PlaylistPosition {
-  return typeof p?.account === 'string' && p.account.length <= 256 &&
-    isPlaylistId(p.listId) && isVideoId(p.videoId) && (p.index === undefined || validIndex(p.index));
+  return isVideoId(p?.videoId) && (p.index === undefined || validIndex(p.index)) && validPlaylistKey(p);
 }
 
 export function playlistPositions(value: unknown): PlaylistPosition[] {
   return Array.isArray(value) ? value.filter(validPosition).slice(0, MAX_PLAYLISTS) : [];
+}
+
+// Direction is an explicit preference. It never needs a video ID or position.
+export function reversedPlaylists(value: unknown): PlaylistKey[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(validPlaylistKey).slice(0, MAX_PLAYLISTS).map(({ account, listId }) => ({ account, listId }));
 }

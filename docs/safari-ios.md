@@ -32,7 +32,8 @@ access in Safari; this extension cannot modify the native YouTube app.
   storage on both platforms.
 - [Playlist memory](playlist-memory.md) uses the same on-device storage and
   navigation rules on desktop and mobile layouts. The playlist page has a
-  dismissible Resume link with a touch-sized target.
+  dismissible Resume link and a **Play in reverse** button. The watch toolbar
+  offers **More → Reverse** on both iPhone and iPad.
 - Comment search uses an extension tab and one reusable YouTube tab for matches
   and author links. Matches use YouTube’s desktop layout in that tab so YouTube
   can highlight the selected comment or reply. See [comment search](comment-search.md#opening-a-match-on-iphone-or-ipad).
@@ -179,8 +180,9 @@ explicit browser-control permission and were not run.
 - **Account routing for log Undo/Redo** was revised after build 6. New entries
   carry the originating account, slot and Brand ID. Replay checks the stored
   entry and fresh tab identity before submission. Older rows with no verifiable
-  owner remain visible and cannot be replayed from the log. These changes and
-  playlist memory have offline coverage only and are not installed on devices.
+  owner remain visible and cannot be replayed from the log. Account routing,
+  playlist memory and reverse playback have offline coverage only. They have
+  yet to be installed on devices.
 - **Comment search durability:** results and scan position are held in the search
   page's memory. Safari discarding/reloading that tab loses them. Persisted
   checkpoints and explicit resume are not implemented.

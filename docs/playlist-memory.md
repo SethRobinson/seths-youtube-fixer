@@ -1,4 +1,4 @@
-# Remember playlist position
+# Playlist position and reverse playback
 
 **Settings → Feed → Remember playlist position** defaults to on. Turning it off
 stops both saving and restoring. **Clear saved playlist positions** removes all
@@ -30,13 +30,40 @@ In-video seeking remains YouTube's responsibility.
   one-based index. A reused account slot cannot distinguish users when YouTube
   omits its identifier. No timestamps, video titles or playback offsets are collected.
 
+## Reverse playback
+
+**Play in reverse** on the playlist page and **Reverse** on the watch toolbar
+(**More → Reverse** on compact layouts) control one playlist at a time. The
+worker stores up to 200 account/playlist pairs in `syf.reversedPlaylists`.
+Clearing positions or turning off position memory leaves directions intact.
+Turning off Reverse removes that pair. Reset data clears both stores.
+
+- Enabling Reverse mid-list keeps the current video. From the overview or
+  video 1 it starts at the verified final video. If the end is unknown, the
+  viewer chooses where to start. For a new Play all visit the saved position
+  takes priority over the end of the playlist. Explicit selections still win.
+- `src/content/page-bridge.ts` collects neighbors for the current video from the
+  player or the matching watch payload. It accounts for the visible window's
+  offset. An explicit total must agree with the data before the bridge reports
+  the last video. The overview uses `PLAYLIST_END` for a complete list.
+- `src/content/playlist-reverse.ts` handles the main player's ended event, Next
+  and Previous buttons and Shift+N / Shift+P. Next counts down and stops at 1.
+  A matching panel link lets YouTube navigate in place. A direct watch URL
+  works when a row is missing but the bridge supplied its video ID. The hop
+  to video 1 uses `t=0s` to prevent automatic resume on a fresh page load.
+  Missing neighbors prompt the viewer to select a video. The extension makes
+  no playlist edits and leaves ads, preview players and shuffled playback alone.
+
 ## Verification
 
-`node --test scripts/test-playlist-unit.mjs scripts/test-storage-unit.mjs` runs
+`node --test scripts/test-playlist-unit.mjs scripts/test-playlist-bridge-unit.mjs scripts/test-storage-unit.mjs` runs
 the Chromium and Safari bundles with mock players, DOM and storage. This covers
 SPA navigation, explicit row selection, scroll cancellation, playlist reordering,
-ads, account changes, settings, concurrent writes, eviction and reset.
+ads, account changes, settings, concurrent writes, eviction, reset, reverse
+3 → 2 → 1 playback, partial lists, player controls and shortcut handling.
 
 Live validation is pending. With browser-control permission, check Play all,
 opening a playlist card, selecting the first row deliberately and returning to
-a long playlist. Recheck mobile Safari after rebuilding the iOS wrapper.
+a long playlist. Check automatic reverse transitions with and without a visible
+playlist panel, including stopping at 1. Recheck mobile Safari after rebuilding
+the iOS wrapper.

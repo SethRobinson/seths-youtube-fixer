@@ -78,6 +78,12 @@ Leave a playlist on video 12 and reopen it from the beginning. The extension tak
 
 This is on by default. It remembers the last video you played in each playlist in this browser. YouTube handles the playback time within that video. Mixes and temporary queues are skipped. Turn it off or clear saved positions under **Settings → Feed**.
 
+### Play a playlist in reverse
+
+For a series listed newest first, choose **Play in reverse** above the videos on the playlist page. It starts at the last video if YouTube has loaded enough of the list. Otherwise, pick the video you want to start with.
+
+Already watching? Click **Reverse** in the toolbar (**More → Reverse** on mobile or Safari). From video 12, the next videos will be 11, 10, and so on until video 1. Click again for normal order. The extension remembers the direction separately for each playlist and account in this browser, even with position memory off. Your YouTube playlist stays in its original order.
+
 ## Beware
 
 Some of these features are 'brittle', if youtube.com changes its internal APIs or page structure, uh, this may break.  No guarantees I'll be around to fix it, but, hey, the source is right here.
@@ -122,7 +128,7 @@ Settings also show an **estimate of how much of your daily Google YouTube API qu
 ## Privacy
 
 - **Everything stays in your browser.** No analytics, no telemetry, no third-party servers.
-- The extension stores feedback actions, video and channel IDs and titles, playlist positions, account identifiers, your remembered Home topic chip and your API key locally. The short-lived comment cache stays in memory.
+- The extension stores feedback actions, video and channel IDs and titles, playlist positions and playback directions, account identifiers, your remembered Home topic chip and your API key locally. The short-lived comment cache stays in memory.
 - It **never** stores your Google password, cookies, or session tokens.
 - The only network calls are to **YouTube** (your own logged-in session, the same actions the site already offers) and **Google's API** (only for comment search, with your key).
 - **Reset data for this extension** (in Settings) erases all of the above at any time.

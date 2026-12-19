@@ -17,6 +17,7 @@ Using Chrome's `storage.local`, on your device:
   "Don't recommend channel" buttons and the action log.
 - **An action log:** a record of feedback actions you took, so you can undo or redo them.
 - **Playlist positions** include the playlist ID, the last video ID and its position when available. The browser keeps at most 200 positions. You can turn off playlist memory or clear the saved positions under **Settings → Feed**. This feature operates independently of YouTube’s watch history.
+- **Reverse playback** saves only the account and playlist IDs for up to 200 playlists you choose to reverse. Clearing positions leaves these preferences intact. Turn off Reverse for a playlist to remove its preference, or reset extension data to clear them all.
 - **Account identifiers** from YouTube help keep playlist positions separate and route feedback and history actions to the correct account. These include the account identifier, account slot and Brand channel identifier when available.
 - **Your settings:** including your optional YouTube Data API key (used only for comment
   search), feed filters, the remembered YouTube Home topic chip label, cache limits,

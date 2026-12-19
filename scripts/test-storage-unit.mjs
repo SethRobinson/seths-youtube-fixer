@@ -162,3 +162,40 @@ test('Playlist memory respects a queued toggle, clears independently and resets 
   await save(4);
   assert.deepEqual(data['syf.playlists'], [position(4)]);
 });
+
+const key = (n, account = 'first') => ({ account, listId: 'PL' + n });
+const direction = 'SYF_SET_PLAYLIST_REVERSE';
+const reversed = 'syf.reversedPlaylists';
+
+test('Reverse preferences are independent of playback memory and clearing positions, but reset removes them', async () => {
+  const { data, send } = worker({ 'syf.playlists': [position(1)], 'syf.settings': { rememberPlaylists: false } });
+  assert.deepEqual(await send(direction, { ...key(1), reverse: true }), { ok: true });
+  assert.deepEqual(data['syf.playlists'], [position(1)]);
+  await send('SYF_CLEAR_PLAYLISTS');
+  assert.deepEqual(data[reversed], [key(1)]);
+  await send('SYF_RESET');
+  assert.equal(data[reversed], undefined);
+});
+
+test('Concurrent direction changes keep at most 200 unique account/list pairs and remove only the requested pair', async () => {
+  const initial = Array.from({ length: 200 }, (_, i) => key(i));
+  const { data, send } = worker({ [reversed]: initial });
+  const first = key(199), second = key(199, 'second');
+  const results = await Promise.all([first, second, first, key(200)].map(p => send(direction, { ...p, reverse: true })));
+  assert.ok(results.every(r => r.ok));
+  assert.deepEqual(data[reversed], [key(200), first, second, ...initial.slice(0, 197)]);
+  await send(direction, { ...first, reverse: false });
+  assert.deepEqual(data[reversed], [key(200), second, ...initial.slice(0, 197)]);
+});
+
+test('Direction changes validate identifiers, discard unrelated fields and recover from a failed write', async () => {
+  const { data, send, failNextWrite } = worker({ [reversed]: [null, {}, key(1, ''), position(2)] });
+  const request = { ...key(3), reverse: true };
+  for (const invalid of [{ account: '' }, { account: 'a'.repeat(257) }, { listId: 'RDmix' }, { reverse: 'false' }]) {
+    assert.equal((await send(direction, { ...request, ...invalid })).ok, false);
+  }
+  failNextWrite(reversed);
+  assert.equal((await send(direction, request)).ok, false);
+  assert.equal((await send(direction, { ...request, videoId })).ok, true);
+  assert.deepEqual(data[reversed], [key(3), key(2)]);
+});

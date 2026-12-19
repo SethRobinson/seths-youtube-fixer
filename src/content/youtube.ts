@@ -1399,9 +1399,12 @@ window.addEventListener('message', (e: MessageEvent) => {
     case 'CAPTURE':
       chrome.runtime?.sendMessage?.({ type: 'SYF_CAPTURE', items: d.items } as SyfMessage).catch(() => {});
       break;
+    case 'PLAYLIST_END':
+      playlists.playlistEnd(d);
+      break;
     case 'WATCH_CONTEXT':
       if (!d.videoId || d.videoId !== getVideoId()) break;
-      playlists.watch(d.videoId, d.playlistIndex);
+      playlists.watch(d);
       syncWatchVideo(d.videoId);
       current = { videoId: d.videoId, channelId: d.channelId, channelName: d.channelName, title: d.title };
       void refreshAvailability();
