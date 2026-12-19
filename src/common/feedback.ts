@@ -53,8 +53,24 @@ export interface FeedbackCache {
 
 export type FeedbackType = 'notInterested' | 'dontRecommendChannel';
 
+// Only an identified tab can own a replayable log entry. A slot alone can be reused.
+export interface FeedbackOwner {
+  accountId: string;
+  authUser: string;
+  pageId: string;
+}
+
+export function feedbackOwner(cfg?: Partial<FeedbackOwner> | null): FeedbackOwner | undefined {
+  const { accountId, authUser, pageId } = cfg ?? {};
+  if (typeof accountId !== 'string' || !accountId.trim() || accountId === authUser ||
+      typeof authUser !== 'string' || !/^\d+$/.test(authUser) ||
+      typeof pageId !== 'string' || !/^\d*$/.test(pageId)) return;
+  return { accountId, authUser, pageId };
+}
+
 export interface ActionLogEntry {
   id: string;
+  owner?: FeedbackOwner; // Older actions have no verifiable owner and remain read-only in the log.
   ts: number;
   type: FeedbackType;
   source: 'app' | 'native';
@@ -66,6 +82,11 @@ export interface ActionLogEntry {
   undoToken?: string;
   undone: boolean;
   undoneAt?: number;
+}
+
+export function replayToken(entry: ActionLogEntry | undefined, kind: 'undo' | 'redo'): string | undefined {
+  if (kind === 'undo' && entry?.undone === false) return entry.undoToken;
+  if (kind === 'redo' && entry?.undone === true) return entry.actionToken;
 }
 
 export const FEEDBACK_KEY = 'syf.feedback';

@@ -31,7 +31,7 @@ One click sends YouTube's **real** "Don't recommend channel" signal for the crea
 
 ### Forget recent
 
-Delete the last 15, 30, 60, or 120 minutes (or a custom window) of YouTube watch and search history from your Google account. You get to **review the exact list before anything is deleted**.
+Review YouTube watch and search activity from the last 15, 30, 60, or 120 minutes, or choose a custom window. **Only the items shown in your review can be deleted.** The review covers the entries Google My Activity has loaded. New items that appear later stay untouched.
 
 ### Pause history
 
@@ -72,6 +72,12 @@ An optional toggle in **Settings → Feed** hides video cards marked **Members o
 
 Click a topic chip on YouTube Home, like Gaming or Recently uploaded, and the extension remembers that choice locally. The next time Home loads, it selects that chip again automatically. Clicking All clears the remembered chip.
 
+### Remember playlist position
+
+Leave a playlist on video 12 and reopen it from the beginning. The extension takes you back to video 12. On the playlist page, **Resume at video 12** works even when YouTube hasn’t loaded that far down the list. Pick a particular video in the list to start there instead.
+
+This is on by default. It remembers the last video you played in each playlist in this browser. YouTube handles the playback time within that video. Mixes and temporary queues are skipped. Turn it off or clear saved positions under **Settings → Feed**.
+
 ## Beware
 
 Some of these features are 'brittle', if youtube.com changes its internal APIs or page structure, uh, this may break.  No guarantees I'll be around to fix it, but, hey, the source is right here.
@@ -107,7 +113,7 @@ Open any YouTube video and you'll see the new bar under the player.
 
 1. Click the extension's **Info** button (or open the toolbar icon and choose **Settings**).
 2. Follow the step-by-step instructions there to create a free key. It takes about 3 minutes in the Google Cloud Console.
-3. Paste the key in and **Save**. It's stored only on your computer and hidden by default. Click **Show** to check it.
+3. Paste the key in. Settings save automatically. The key stays in your browser and is hidden by default. Click **Show** to check it.
 
 Settings also show an **estimate of how much of your daily Google YouTube API quota you've used today**, and the search window keeps a running tally, so you can see how much headroom you have. You can set how many comments each search loads (default 50,000) there too.
 
@@ -116,7 +122,7 @@ Settings also show an **estimate of how much of your daily Google YouTube API qu
 ## Privacy
 
 - **Everything stays in your browser.** No analytics, no telemetry, no third-party servers.
-- The extension stores, locally: captured feedback actions, video and channel IDs and titles, your remembered Home topic chip, your API key, and a short-lived in-memory comment cache.
+- The extension stores feedback actions, video and channel IDs and titles, playlist positions, account identifiers, your remembered Home topic chip and your API key locally. The short-lived comment cache stays in memory.
 - It **never** stores your Google password, cookies, or session tokens.
 - The only network calls are to **YouTube** (your own logged-in session, the same actions the site already offers) and **Google's API** (only for comment search, with your key).
 - **Reset data for this extension** (in Settings) erases all of the above at any time.

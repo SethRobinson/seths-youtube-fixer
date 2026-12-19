@@ -1,6 +1,6 @@
 # Privacy Policy for Seth's YouTube Fixer
 
-_Last updated: 2026-11-04_
+_Last updated: 2026-12-19_
 
 Seth's YouTube Fixer is a browser extension that adds controls to YouTube. This policy
 explains exactly what it does and does not do with your data. The short version:
@@ -16,6 +16,8 @@ Using Chrome's `storage.local`, on your device:
   YouTube itself puts on recommendation cards. These power the "Less like this" and
   "Don't recommend channel" buttons and the action log.
 - **An action log:** a record of feedback actions you took, so you can undo or redo them.
+- **Playlist positions** include the playlist ID, the last video ID and its position when available. The browser keeps at most 200 positions. You can turn off playlist memory or clear the saved positions under **Settings → Feed**. This feature operates independently of YouTube’s watch history.
+- **Account identifiers** from YouTube help keep playlist positions separate and route feedback and history actions to the correct account. These include the account identifier, account slot and Brand channel identifier when available.
 - **Your settings:** including your optional YouTube Data API key (used only for comment
   search), feed filters, the remembered YouTube Home topic chip label, cache limits,
   and channel IDs/names you manually allow through the members-only video filter.
@@ -43,7 +45,7 @@ The extension only ever talks to:
    that channel's public YouTube page without sending your login cookies, to resolve its
    name and permanent channel ID. This does not use your API key or API quota.
 2. **Google's My Activity (`myactivity.google.com`):** using your existing session, only
-   when you use "Wipe history", to delete YouTube activity you select.
+   when you use "Forget recent", to delete YouTube activity you select.
 3. **Google's YouTube Data API (`googleapis.com`):** only if you add an API key and use
    "Find in comments", to read public comments. The request includes **your** API key and
    uses **your** daily quota.

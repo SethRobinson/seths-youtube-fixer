@@ -37,7 +37,8 @@ async function ma(msg) {
     const tabs = await chrome.tabs.query({});
     const tab = tabs.find((t) => t.url && t.url.includes('myactivity.google.com') && t.url.includes('hl=ja'));
     if (!tab) return { error: 'no hl=ja MA tab' };
-    for (let i = 0; i < 8; i++) {
+    const attempts = m.type === 'SYF_MA_DELETE' ? 1 : 8;
+    for (let i = 0; i < attempts; i++) {
       try {
         return await chrome.tabs.sendMessage(tab.id, m);
       } catch {
@@ -80,8 +81,8 @@ console.log(`\nTARGET (single item): "${target.it.timeText}  ${(target.it.title 
 // 3) Gate: confirm server-side (real content-script scan) that the window is exactly one item.
 const confirm = await ma({ type: 'SYF_MA_SCAN', ...target.win });
 console.log(`confirm window scan: ${confirm?.matched?.length} item(s) (must be exactly 1 to proceed)`);
-if ((confirm?.matched?.length || 0) !== 1) {
-  console.log('Window is not exactly 1 item → aborting WITHOUT deleting.');
+if (confirm?.matched?.length !== 1 || !target.it.token || confirm.matched[0].token !== target.it.token) {
+  console.log('Window does not match the reviewed item → aborting WITHOUT deleting.');
   await browser.close();
   process.exit(1);
 }
@@ -89,7 +90,7 @@ const before = items.length;
 
 // 4) DELETE — real & irreversible.
 console.log('\n--- DELETING 1 item (REAL, approved, on the Japanese page) ---');
-const del = await ma({ type: 'SYF_MA_DELETE', ...target.win });
+const del = await ma({ type: 'SYF_MA_DELETE', ...target.win, tokens: [target.it.token] });
 console.log(`delete result: ok=${del?.ok} deleted=${del?.deleted} err=${del?.error || '-'}`);
 
 // 5) Reload (the page doesn't auto-remove deleted rows) and verify the item is gone.

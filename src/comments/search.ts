@@ -166,7 +166,7 @@ let scanCap = DEFAULT_SCAN_CAP;
 chrome.storage.local.get(SETTINGS_KEY).then((o) => {
   const s = o[SETTINGS_KEY] as SyfSettings | undefined;
   const v = s?.commentScanCap;
-  if (typeof v === 'number' && Number.isFinite(v)) scanCap = Math.min(Math.max(v, MIN_SCAN_CAP), MAX_SCAN_CAP);
+  if (typeof v === 'number' && Number.isFinite(v)) scanCap = Math.min(Math.max(Math.trunc(v), MIN_SCAN_CAP), MAX_SCAN_CAP);
   if (typeof s?.commentSearchReplies === 'boolean') repliesChk.checked = s.commentSearchReplies; // restore the remembered toggle
   if (typeof s?.commentSearchWholeWords === 'boolean') wholeWordsChk.checked = s.commentSearchWholeWords;
 });
@@ -177,9 +177,19 @@ interface Store {
   includeReplies: boolean;
   threads: CsThread[];
   done: boolean;
+  // Keep unread portions of *both* page types across Stop, failures and scan
+  // limits. Only already-scanned comments belong in threads for re-filtering.
+  pending: CsThread[];
   pageToken?: string;
+  replies?: {
+    thread: CsThread;
+    pending: CsComment[];
+    seen: Set<string>;
+    more: boolean;
+    pageToken?: string;
+  };
   fetchedAt: number;
-  scanned: number; // comments fetched (top + replies)
+  scanned: number; // comments checked (top + replies)
   calls: number; // API calls used to build the cache
   threadsMore: number; // threads with unscanned extra replies (when !includeReplies)
 }
@@ -190,17 +200,11 @@ let matched = 0; // matches rendered for the current term
 let stop = false;
 let busy = false;
 
-function termMatch(text: string): boolean {
-  return matcher.test(text);
-}
-function renderThread(th: CsThread): void {
-  const hits: CsComment[] = [];
-  if (termMatch(th.top.text)) hits.push(th.top);
-  for (const r of th.replies) if (termMatch(r.text)) hits.push(r);
-  if (!hits.length) return;
+function renderComment(th: CsThread, comment: CsComment): void {
+  if (!matcher.test(comment.text)) return;
   if (!matched) listEl.querySelector('.cs-empty')?.remove();
-  matched += hits.length;
-  for (const h of hits) listEl.appendChild(row(th, h));
+  matched++;
+  listEl.appendChild(row(th, comment));
 }
 
 function row(thread: CsThread, c: CsComment): HTMLElement {
@@ -277,7 +281,10 @@ async function startSearch(): Promise<void> {
     !!store && Date.now() - store.fetchedAt < FRESH_MS && store.order === order && store.includeReplies === includeReplies;
 
   if (reusable) {
-    for (const th of store!.threads) renderThread(th);
+    for (const th of store!.threads) {
+      renderComment(th, th.top);
+      for (const r of th.replies) renderComment(th, r);
+    }
     finish(true);
   } else {
     store = {
@@ -285,7 +292,7 @@ async function startSearch(): Promise<void> {
       includeReplies,
       threads: [],
       done: false,
-      pageToken: undefined,
+      pending: [],
       fetchedAt: Date.now(),
       scanned: 0,
       calls: 0,
@@ -295,66 +302,76 @@ async function startSearch(): Promise<void> {
   }
 }
 
-// Fetch the next pages (from scratch, or resuming via store.pageToken for "Load
-// more"), caching every thread so later searches re-filter without re-fetching.
+async function requestPage<T extends CommentsPageResult | RepliesPageResult>(s: Store, message: SyfMessage): Promise<T | undefined> {
+  setStatus(progressHtml(), true);
+  let response: T | undefined;
+  try {
+    response = await chrome.runtime.sendMessage(message);
+  } catch {
+    // A disconnected worker can reject instead of returning an API error.
+  }
+  if (response && response.reason !== 'noKey' && response.reason !== 'network') s.calls++;
+  if (response?.ok) return response;
+  finishError(response?.error);
+}
+
+// Advance a page token only once its response is buffered. Stop can arrive
+// during either request, including a request for the final page.
 async function fetchMore(): Promise<void> {
   if (!store) return;
   const s = store;
+  const limit = s.scanned + scanCap;
   busy = true;
   stop = false;
-  setStatus(progressHtml(), true);
   try {
-    while (!stop) {
-      const res = (await chrome.runtime.sendMessage({
-        type: 'SYF_COMMENTS_PAGE',
-        videoId,
-        pageToken: s.pageToken,
-        order: s.order,
-      } as SyfMessage)) as CommentsPageResult | undefined;
-      s.calls++;
-      if (!res?.ok) {
-        finishError(res);
-        return;
+    while (!stop && !s.done && s.scanned < limit) {
+      const replies = s.replies;
+      if (replies) {
+        if (replies.pending.length) {
+          const batch = replies.pending.splice(0, limit - s.scanned);
+          replies.thread.replies.push(...batch);
+          s.scanned += batch.length;
+          for (const r of batch) renderComment(replies.thread, r);
+        } else {
+          const res = await requestPage<RepliesPageResult>(s, {
+            type: 'SYF_COMMENT_REPLIES', parentId: replies.thread.top.id, pageToken: replies.pageToken,
+          });
+          if (!res) return;
+          // The API can repeat the preview replies on any page.
+          for (const r of res.replies ?? []) {
+            if (replies.seen.has(r.id)) continue;
+            replies.seen.add(r.id);
+            replies.pending.push(r);
+          }
+          replies.pageToken = res.nextPageToken;
+          replies.more = !!replies.pageToken;
+        }
+        if (!replies.pending.length && !replies.more) s.replies = undefined;
+      } else if (s.pending.length) {
+        const next = s.pending.shift()!;
+        const thread = { ...next, replies: [] };
+        s.threads.push(thread);
+        s.scanned++;
+        renderComment(thread, thread.top);
+        const more = s.includeReplies && next.hasMoreReplies;
+        if (!s.includeReplies && next.hasMoreReplies) s.threadsMore++;
+        if (next.replies.length || more) {
+          s.replies = { thread, pending: next.replies, seen: new Set(next.replies.map((r) => r.id)), more };
+        }
+      } else {
+        const res = await requestPage<CommentsPageResult>(s, {
+          type: 'SYF_COMMENTS_PAGE', videoId, pageToken: s.pageToken, order: s.order,
+        });
+        if (!res) return;
+        s.pending = res.threads ?? [];
+        s.pageToken = res.nextPageToken;
       }
-      for (const th of res.threads ?? []) {
-        if (stop) break;
-        if (s.includeReplies && th.hasMoreReplies) th.replies = await fetchAllReplies(th.top.id, s);
-        else if (!s.includeReplies && th.hasMoreReplies) s.threadsMore++;
-        s.scanned += 1 + th.replies.length;
-        s.threads.push(th);
-        renderThread(th);
-      }
-      setStatus(progressHtml(), true);
-      s.pageToken = res.nextPageToken;
-      if (!s.pageToken) {
-        s.done = true;
-        break;
-      }
-      if (s.scanned >= scanCap) break; // pause for "Load more"
+      s.done = !s.replies && !s.pending.length && !s.pageToken;
     }
   } finally {
     busy = false;
   }
   finish(false);
-}
-
-async function fetchAllReplies(parentId: string, s: Store): Promise<CsComment[]> {
-  const out: CsComment[] = [];
-  let token: string | undefined;
-  for (;;) {
-    if (stop) break;
-    const res = (await chrome.runtime.sendMessage({
-      type: 'SYF_COMMENT_REPLIES',
-      parentId,
-      pageToken: token,
-    } as SyfMessage)) as RepliesPageResult | undefined;
-    s.calls++;
-    if (!res?.ok) break; // best-effort
-    out.push(...(res.replies ?? []));
-    token = res.nextPageToken;
-    if (!token) break;
-  }
-  return out;
 }
 
 function finish(reused: boolean): void {
@@ -365,33 +382,34 @@ function finish(reused: boolean): void {
       !s.includeReplies && s.threadsMore ? ' Tip: enable “Replies too” to also search inside reply threads.' : ''
     }</div>`;
   }
-  const canMore = !s.done && !!s.pageToken;
   const lead = s.done ? 'Done' : stop ? 'Stopped' : 'Paused';
   const repliesNote = !s.includeReplies && s.threadsMore ? ` · ${s.threadsMore} thread${s.threadsMore === 1 ? '' : 's'} had extra replies not scanned` : '';
   const callsNote = reused ? 'reused cached comments · 0 new API calls' : `${s.calls} API call${s.calls === 1 ? '' : 's'}`;
   setStatus(`${lead} — ${matched} match${matched === 1 ? '' : 'es'} · ${s.scanned.toLocaleString()} scanned · ${callsNote}${repliesNote}`, false);
-  document.getElementById('cs-more')?.remove();
-  if (canMore) {
-    const more = document.createElement('button');
-    more.id = 'cs-more';
-    more.className = 'cs-btn';
-    more.textContent = 'Load more';
-    more.style.marginLeft = 'auto';
-    more.addEventListener('click', () => {
-      if (busy) return;
-      more.remove();
-      void fetchMore();
-    });
-    statusEl.appendChild(more);
-  }
+  if (!s.done) addMoreButton('Load more');
   void updateQuota(); // our call count just changed
 }
 
-function finishError(res: CommentsPageResult | undefined): void {
-  busy = false;
-  const msg = res?.error || 'The search failed.';
+function addMoreButton(label: string): void {
+  const more = document.createElement('button');
+  more.id = 'cs-more';
+  more.className = 'cs-btn';
+  more.textContent = label;
+  more.style.marginLeft = 'auto';
+  more.addEventListener('click', () => {
+    if (busy) return;
+    more.remove();
+    void fetchMore();
+  });
+  statusEl.appendChild(more);
+}
+
+function finishError(error?: string): void {
+  const msg = error || 'The search failed. Try again.';
   setStatus(`<span class="cs-err">${esc(msg)}</span>`, false);
   if (!listEl.querySelector('.cs-row')) listEl.innerHTML = `<div class="cs-empty cs-err">${esc(msg)}</div>`;
+  if (store?.scanned || store?.pageToken) addMoreButton('Retry');
+  else store = null; // a failed first request is not a reusable empty result
   void updateQuota(); // even failed calls usually consumed quota
 }
 

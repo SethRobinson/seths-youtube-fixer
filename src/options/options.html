@@ -74,6 +74,7 @@
         z-index: 10;
       }
       .toast.show { opacity: 1; transform: translateY(0); }
+      .toast.error { background: #b3261e; }
       .meter { background: #eef0f4; border-radius: 8px; height: 8px; overflow: hidden; margin: 8px 0 4px; }
       .meter > span { display: block; height: 100%; background: var(--accent); width: 0; }
       .remember-chip { margin: 8px 0 0 27px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: #5f6368; }
@@ -212,6 +213,18 @@
         <span>Remembered chip: <b id="rememberedHomeChipText">None</b></span>
         <button id="clearHomeChip" type="button" class="secondary small">Clear</button>
       </div>
+      <div class="check">
+        <input id="rememberPlaylists" type="checkbox" />
+        <label for="rememberPlaylists">Remember playlist position<small>Resume at the last video you played when a playlist starts from the beginning. Pick any video in the list to start there instead. Positions stay in this browser.</small></label>
+      </div>
+      <div class="remember-chip">
+        <button id="clearPlaylists" type="button" class="secondary small">Clear saved playlist positions</button>
+        <div id="confirmPlaylists" hidden>
+          Clear positions for all accounts in this browser?
+          <button id="cancelClearPlaylists" type="button" class="secondary small">Cancel</button>
+          <button id="confirmClearPlaylists" type="button" class="danger small">Clear</button>
+        </div>
+      </div>
     </section>
 
     <section class="card">
@@ -229,7 +242,7 @@
 
     <section class="card">
       <h2>♻️ Reset</h2>
-      <p class="desc">Deletes this extension’s local data — captured tokens, the action log, and all settings (including any “Don’t show this again” choices). Does not touch your YouTube account.</p>
+      <p class="desc">Clears captured tokens, the action log, playlist positions and all settings in this browser. Your YouTube account stays unchanged.</p>
       <button id="reset" class="danger">Reset data for this extension</button>
     </section>
 

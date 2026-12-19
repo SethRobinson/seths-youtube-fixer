@@ -483,6 +483,24 @@ window.addEventListener('message', (e: MessageEvent) => {
 });
 
 // --- current watch-page context (works across SPA nav via the live player) ---
+// Play all and playlist thumbnails often omit &index. Only infer it when
+// the live player or the watch payload agrees with BOTH IDs in the URL.
+function currentPlaylistIndex(mp: any, videoId: string): number | undefined {
+  const listId = new URLSearchParams(location.search).get('list');
+  if (!listId) return;
+  try {
+    if (mp?.getPlaylistId?.() === listId) {
+      const i = mp.getPlaylistIndex?.();
+      if (Number.isInteger(i) && i >= 0 && mp.getPlaylist?.()?.[i] === videoId) return i + 1;
+    }
+    const data = (document.querySelector('ytd-watch-flexy') as any)?.data ?? (window as any).ytInitialData;
+    const results = data?.contents?.twoColumnWatchNextResults ?? data?.contents?.singleColumnWatchNextResults;
+    const list = results?.playlist?.playlist;
+    if (list?.playlistId === listId && data?.currentVideoEndpoint?.watchEndpoint?.videoId === videoId &&
+        Number.isInteger(list.currentIndex) && list.currentIndex >= 0) return list.currentIndex + 1;
+  } catch { /* player not hydrated yet */ }
+}
+
 function readWatchContext(): void {
   try {
     const mp: any = document.getElementById('movie_player');
@@ -492,6 +510,7 @@ function readWatchContext(): void {
     if (vd) {
       post('WATCH_CONTEXT', {
         videoId: vd.videoId,
+        playlistIndex: currentPlaylistIndex(mp, vd.videoId),
         channelId: vd.channelId,
         channelName: vd.author,
         title: vd.title,

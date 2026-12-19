@@ -30,6 +30,9 @@ access in Safari; this extension cannot modify the native YouTube app.
 - Safari startup does not require `onSuspend`, windows, or DNR. Capture and quota
   writes finish during message processing. Log/undo acknowledgments wait for
   storage on both platforms.
+- [Playlist memory](playlist-memory.md) uses the same on-device storage and
+  navigation rules on desktop and mobile layouts. The playlist page has a
+  dismissible Resume link with a touch-sized target.
 - Comment search uses an extension tab and one reusable YouTube tab for matches
   and author links. Matches use YouTube’s desktop layout in that tab so YouTube
   can highlight the selected comment or reply. See [comment search](comment-search.md#opening-a-match-on-iphone-or-ipad).
@@ -173,12 +176,11 @@ explicit browser-control permission and were not run.
 
 ## Remaining work found in the build 5 review
 
-- **Account routing for log Undo/Redo:** `relayReplay` in
-  `src/background/service-worker.ts` picks the first open YouTube tab, without
-  checking that tab's account. Account-switch cache clearing reduces stale state
-  but does not make this routing account-aware. Harden this before relying on log
-  replay with different accounts open across tabs. A future fix should verify
-  both action ownership and the target tab's live account immediately before submit.
+- **Account routing for log Undo/Redo** was revised after build 6. New entries
+  carry the originating account, slot and Brand ID. Replay checks the stored
+  entry and fresh tab identity before submission. Older rows with no verifiable
+  owner remain visible and cannot be replayed from the log. These changes and
+  playlist memory have offline coverage only and are not installed on devices.
 - **Comment search durability:** results and scan position are held in the search
   page's memory. Safari discarding/reloading that tab loses them. Persisted
   checkpoints and explicit resume are not implemented.

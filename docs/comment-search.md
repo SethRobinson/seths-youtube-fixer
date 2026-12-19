@@ -112,6 +112,32 @@ Verified on 2026-11-06: TypeScript, all 48 offline tests (13 for comment matchin
 9 for opening/embedded scrolling), and both Chromium/Safari bundles pass. The
 rebuilt Safari bundle has not been installed or checked on a device.
 
+## Stopping and resuming a scan
+
+**Stop** lets the current request finish, then pauses before scanning the
+received page. The search tab keeps unread comments, replies and both page
+tokens in memory. **Load more** continues at the first unread item, even on
+the last page or halfway through a reply thread. Each click allows another
+batch up to the configured comment limit, counting replies. With **Replies
+too** enabled, the scan counts preview replies once even if they also appear
+in a later reply page.
+
+If the first request fails, **Search** tries it again. If a later request
+fails, **Retry** requests that same page and keeps earlier results. The tab
+only reports **Done** after processing all requested pages. Changing the
+query while paused rechecks the scanned comments and applies the new query to
+subsequent batches while the cache is fresh.
+
+Offline regressions in `scripts/test-comment-matching-unit.mjs` cover stops
+during both request types, a failed first request, retry after a reply error,
+a disconnected extension worker and the scan limit inside a thread.
+
+The worker treats an unreadable API response as a failed page. An empty
+`items` array is still a valid page. Each response counts toward the local
+quota estimate. Safari waits for the storage write before returning the page
+to the search tab, and a failed quota write still leaves the results usable.
+`scripts/test-comment-opening-unit.mjs` covers these worker behaviors.
+
 ## Screenshot refresh and live verification
 
 With Seth's explicit browser-control permission, the dedicated Chromium test

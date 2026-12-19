@@ -12,6 +12,7 @@ import {
 } from '../common/messages';
 import {
   type ActionLogEntry,
+  ACTIONLOG_KEY,
   FEEDBACK_KEY,
   DEFAULT_CACHE_CAP,
   MIN_CACHE_CAP,
@@ -35,6 +36,7 @@ const addMemberException = $<HTMLButtonElement>('addMemberException');
 const memberExceptionsList = $<HTMLUListElement>('memberExceptionsList');
 const memberExceptionStatus = $<HTMLParagraphElement>('memberExceptionStatus');
 const rememberHomeChip = $<HTMLInputElement>('rememberHomeChip');
+const rememberPlaylists = $<HTMLInputElement>('rememberPlaylists');
 const rememberedHomeChipText = $<HTMLElement>('rememberedHomeChipText');
 const clearHomeChip = $<HTMLButtonElement>('clearHomeChip');
 const savedMsg = $<HTMLDivElement>('savedMsg');
@@ -71,6 +73,7 @@ async function initSettings() {
   hideMembersOnly.checked = !!s.hideMembersOnly;
   renderMemberExceptions(s);
   rememberHomeChip.checked = s.rememberHomeChip !== false;
+  rememberPlaylists.checked = s.rememberPlaylists !== false;
   renderRememberedHomeChip(s);
 }
 
@@ -163,15 +166,21 @@ toggleKey.addEventListener('click', () => {
 // mid-typing and lowering the cache cap only evicts once. The SW does a serialized partial
 // merge (SYF_PATCH_SETTINGS), so saving one field at a time can't clobber concurrent writers.
 let savedTimer: ReturnType<typeof setTimeout> | undefined;
-function flashSaved(msg = 'Saved'): void {
-  savedMsg.textContent = '✓ ' + msg;
+function flashSaved(msg = 'Saved', error = false): void {
+  savedMsg.textContent = error ? msg : '✓ ' + msg;
+  savedMsg.classList.toggle('error', error);
   savedMsg.classList.add('show');
   clearTimeout(savedTimer);
-  savedTimer = setTimeout(() => savedMsg.classList.remove('show'), 1400);
+  savedTimer = setTimeout(() => savedMsg.classList.remove('show'), error ? 4500 : 1400);
 }
 
 async function patchSettings(patch: Partial<SyfSettings>): Promise<void> {
-  await chrome.runtime.sendMessage({ type: 'SYF_PATCH_SETTINGS', patch } as SyfMessage);
+  const res = await chrome.runtime.sendMessage({ type: 'SYF_PATCH_SETTINGS', patch } as SyfMessage).catch(() => null);
+  if (!res?.ok) {
+    flashSaved('Couldn’t save settings. Please try again.', true);
+    await initSettings().catch(() => {});
+    return;
+  }
   flashSaved();
 }
 
@@ -213,9 +222,28 @@ hideShorts.addEventListener('change', () => void patchSettings({ hideShorts: hid
 hideRecommendedPlaylists.addEventListener('change', () => void patchSettings({ hideRecommendedPlaylists: hideRecommendedPlaylists.checked }));
 hideMembersOnly.addEventListener('change', () => void patchSettings({ hideMembersOnly: hideMembersOnly.checked }));
 rememberHomeChip.addEventListener('change', () => void patchSettings({ rememberHomeChip: rememberHomeChip.checked }));
+rememberPlaylists.addEventListener('change', () => void patchSettings({ rememberPlaylists: rememberPlaylists.checked }));
+const clearPlaylists = $<HTMLButtonElement>('clearPlaylists');
+const confirmPlaylists = $<HTMLDivElement>('confirmPlaylists');
+const confirmClearPlaylists = $<HTMLButtonElement>('confirmClearPlaylists');
+function showPlaylistConfirmation(visible: boolean): void {
+  clearPlaylists.hidden = visible;
+  confirmPlaylists.hidden = !visible;
+  (visible ? $<HTMLButtonElement>('cancelClearPlaylists') : clearPlaylists).focus();
+}
+clearPlaylists.addEventListener('click', () => showPlaylistConfirmation(true));
+$<HTMLButtonElement>('cancelClearPlaylists').addEventListener('click', () => showPlaylistConfirmation(false));
+confirmClearPlaylists.addEventListener('click', async () => {
+  confirmClearPlaylists.disabled = true;
+  const result = await chrome.runtime.sendMessage({ type: 'SYF_CLEAR_PLAYLISTS' } satisfies SyfMessage).catch(() => null);
+  confirmClearPlaylists.disabled = false;
+  showPlaylistConfirmation(false);
+  if (result?.ok) flashSaved('Playlist positions cleared');
+  else flashSaved('Couldn’t clear playlist positions. Please try again.', true);
+});
 clearHomeChip.addEventListener('click', async () => {
   await patchSettings({ rememberedHomeChip: null });
-  renderRememberedHomeChip({ ...(await loadSettings()), rememberedHomeChip: null });
+  renderRememberedHomeChip(await loadSettings());
 });
 ttlInput.addEventListener('change', commitTtl);
 maxVideosInput.addEventListener('change', () => void commitMaxVideos());
@@ -235,11 +263,16 @@ apiKey.addEventListener('change', () => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[ACTIONLOG_KEY]) {
+    const entries = changes[ACTIONLOG_KEY].newValue;
+    displayLog(Array.isArray(entries) ? entries : []);
+  }
   if (area !== 'local' || !changes[SETTINGS_KEY]) return;
   const s = { ...DEFAULT_SETTINGS, ...(changes[SETTINGS_KEY].newValue ?? {}) } as SyfSettings;
   hideMembersOnly.checked = !!s.hideMembersOnly;
   renderMemberExceptions(s);
   rememberHomeChip.checked = s.rememberHomeChip !== false;
+  rememberPlaylists.checked = s.rememberPlaylists !== false;
   renderRememberedHomeChip(s);
 });
 
@@ -250,10 +283,11 @@ resetQuotaLink.addEventListener('click', async (e) => {
 });
 
 $<HTMLButtonElement>('reset').addEventListener('click', async () => {
-  if (!confirm('Delete all of this extension’s local data (feedback tokens, action log, settings)? This cannot be undone. Your YouTube account is not affected.')) {
+  if (!confirm('Clear all local data, including feedback tokens, the action log, playlist positions and settings? This cannot be undone. Your YouTube account is not affected.')) {
     return;
   }
-  await chrome.runtime.sendMessage({ type: 'SYF_RESET' } as SyfMessage);
+  const result = await chrome.runtime.sendMessage({ type: 'SYF_RESET' } as SyfMessage).catch(() => null);
+  if (!result?.ok) { flashSaved('Couldn’t reset extension data. Please try again.', true); return; }
   await initSettings();
   await renderLog();
   await renderCacheSize();
@@ -263,6 +297,7 @@ $<HTMLButtonElement>('reset').addEventListener('click', async () => {
 
 // --- action log ---
 let log: ActionLogEntry[] = [];
+let replaying = false;
 
 function rowHtml(e: ActionLogEntry, i: number): string {
   const typeLabel = e.type === 'notInterested' ? 'Less like this (Not interested)' : 'Don’t recommend channel';
@@ -298,41 +333,78 @@ function rowHtml(e: ActionLogEntry, i: number): string {
 }
 
 async function renderLog(): Promise<void> {
+  const previous = log;
   const res = (await chrome.runtime.sendMessage({ type: 'SYF_GET_LOG' } as SyfMessage)) as LogResult | undefined;
-  log = res?.log ?? [];
+  if (previous === log) displayLog(res?.log ?? []); // A storage event may already have supplied a newer snapshot.
+}
+
+function displayLog(entries: ActionLogEntry[]): void {
+  log = entries;
   if (!log.length) {
     logEl.innerHTML = `<div class="empty">No actions yet. Use “Less like this” / “Don’t recommend channel” on a video, or YouTube’s own “Not interested” / “Don’t recommend channel”.</div>`;
     return;
   }
   logEl.innerHTML = log.map(rowHtml).join('');
-  logEl.querySelectorAll('[data-undo]').forEach((b) =>
-    b.addEventListener('click', () => void act(log[Number((b as HTMLElement).dataset.undo)], 'undo'))
-  );
-  logEl.querySelectorAll('[data-redo]').forEach((b) =>
-    b.addEventListener('click', () => void act(log[Number((b as HTMLElement).dataset.redo)], 'redo'))
-  );
+  for (const button of logEl.querySelectorAll<HTMLButtonElement>('.logbtn')) {
+    const { undo, redo } = button.dataset;
+    const entry = log[Number(undo ?? redo)];
+    button.disabled = replaying;
+    button.addEventListener('click', () => {
+      if (button.isConnected && !replaying) void act(entry, undo !== undefined ? 'undo' : 'redo');
+    });
+  }
+}
+
+function setReplaying(busy: boolean): void {
+  replaying = busy;
+  for (const button of logEl.querySelectorAll<HTMLButtonElement>('.logbtn')) button.disabled = busy;
 }
 
 async function act(entry: ActionLogEntry, kind: 'undo' | 'redo'): Promise<void> {
-  const token = kind === 'undo' ? entry.undoToken : entry.actionToken;
-  if (!token) return;
+  setReplaying(true);
+  try {
+    await replayEntry(entry, kind);
+  } catch {
+    logStatus.textContent = 'Couldn’t confirm the change. Check YouTube before trying again.';
+  } finally {
+    setReplaying(false);
+  }
+}
+
+async function replayEntry(entry: ActionLogEntry, kind: 'undo' | 'redo'): Promise<void> {
   logStatus.textContent = 'Submitting…';
-  const res: any = await chrome.runtime.sendMessage({ type: 'SYF_RELAY_REPLAY', token } as SyfMessage);
+  const res: any = await chrome.runtime.sendMessage({ type: 'SYF_RELAY_REPLAY', id: entry.id, kind } satisfies SyfMessage);
+  if (res?.error === 'unknown-account') {
+    logStatus.textContent = 'This action has no verified YouTube account. It can’t be undone or redone here.';
+    return;
+  }
+  if (res?.error === 'account-mismatch') {
+    logStatus.textContent = 'Open or reload a YouTube tab signed in to the same account and channel as this action.';
+    return;
+  }
+  if (res?.error === 'stale-action') {
+    logStatus.textContent = 'This action changed or was cleared. Check the updated log.';
+    await renderLog();
+    return;
+  }
   if (res?.error === 'no-youtube-tab') {
     logStatus.textContent = 'Open a YouTube tab first (the request goes through your YouTube session), then try again.';
     return;
   }
-  const ok = res?.ok && (res?.json?.feedbackResponses?.[0]?.isProcessed ?? true);
+  const ok = res?.ok === true && res?.json?.feedbackResponses?.[0]?.isProcessed === true;
   if (!ok) {
-    logStatus.textContent = 'Failed — the cached token may have expired.';
+    logStatus.textContent = 'YouTube didn’t confirm the change. Check YouTube before trying again.';
     return;
   }
-  if (kind === 'undo') {
-    await chrome.runtime.sendMessage({ type: 'SYF_MARK_UNDONE', id: entry.id } as SyfMessage);
-  } else {
-    await chrome.runtime.sendMessage({
-      type: 'SYF_LOG_ACTION',
-      entry: {
+  // A reset or account switch while the request was running retired this log entry.
+  if (!log.some((item) => item.id === entry.id)) {
+    logStatus.textContent = '';
+    return;
+  }
+  const change: SyfMessage = kind === 'undo'
+    ? { type: 'SYF_MARK_UNDONE', id: entry.id }
+    : { type: 'SYF_LOG_ACTION', entry: {
+        owner: entry.owner,
         type: entry.type,
         source: 'app',
         videoId: entry.videoId,
@@ -341,11 +413,10 @@ async function act(entry: ActionLogEntry, kind: 'undo' | 'redo'): Promise<void> 
         channelName: entry.channelName,
         actionToken: entry.actionToken,
         undoToken: entry.undoToken,
-      },
-    } as SyfMessage);
-  }
-  logStatus.textContent = '';
-  void renderLog();
+      } };
+  const saved = await chrome.runtime.sendMessage(change);
+  logStatus.textContent = saved?.ok ? '' : 'YouTube confirmed the change, but the local log couldn’t be updated.';
+  if (saved?.ok && log.includes(entry)) await renderLog(); // Wait for the new state before unlocking the controls.
 }
 
 async function renderCacheSize(): Promise<void> {

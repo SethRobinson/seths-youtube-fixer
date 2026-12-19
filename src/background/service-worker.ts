@@ -6,7 +6,9 @@ import {
   DEFAULT_CACHE_CAP,
   MAX_FEEDBACK_BYTES,
   emptyCache,
+  feedbackOwner,
   isFresh,
+  replayToken,
   type FeedbackCache,
   type CaptureItem,
   type ActionLogEntry,
@@ -16,6 +18,7 @@ import {
   DEFAULT_SETTINGS,
   ALL_STORAGE_KEYS,
   ACCOUNT_KEY,
+  PLAYLISTS_KEY,
   QUOTA_KEY,
   DEFAULT_DAILY_QUOTA,
   type SyfMessage,
@@ -29,6 +32,7 @@ import {
 } from '../common/messages';
 import { isChannelId, resolveMemberChannel, type MemberChannelException } from '../common/channel-exceptions';
 import { IS_SAFARI, COMMENT_TABS, openCommentSearch } from '../common/platform';
+import { playlistPositions, validPosition, MAX_PLAYLISTS } from '../common/playlists';
 
 chrome.runtime.onInstalled.addListener((details) => {
   console.log('[SYF] installed:', details.reason);
@@ -110,9 +114,11 @@ async function loadSettings(): Promise<SyfSettings> {
 
 // Serialize storage writes so concurrent messages don't clobber each other.
 let writeChain: Promise<void> = Promise.resolve();
-function enqueue(fn: () => Promise<void>): Promise<void> {
-  writeChain = writeChain.then(fn).catch((e) => console.error('[SYF] storage op failed', e));
-  return writeChain;
+function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  const result = writeChain.then(fn);
+  // Recover the queue without turning this caller's failed operation into a success.
+  writeChain = result.then(() => {}, (e) => console.error('[SYF] storage op failed', e));
+  return result;
 }
 
 // All settings mutations go through one serialized merge so concurrent writers
@@ -120,8 +126,9 @@ function enqueue(fn: () => Promise<void>): Promise<void> {
 function patchSettings(patch: Partial<SyfSettings>): Promise<void> {
   return enqueue(async () => {
     const s = await loadSettings();
-    settingsMem = { ...s, ...patch };
-    await chrome.storage.local.set({ [SETTINGS_KEY]: settingsMem });
+    const next = { ...s, ...patch };
+    await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+    settingsMem = next;
   });
 }
 
@@ -350,11 +357,10 @@ async function storedAccountRoute(): Promise<{ authUser: string; pageId: string 
 }
 
 async function resolveAccountRoute(authUser?: string, pageId?: string): Promise<{ authUser: string; pageId: string }> {
-  const stored = await storedAccountRoute();
-  return {
-    authUser: normalizeAuthUser(authUser) || stored.authUser,
-    pageId: normalizePageId(pageId) || stored.pageId,
-  };
+  // An explicit blank pageId is a personal account. Never pair a new slot
+  // with the last Brand account seen in another tab.
+  if (authUser === undefined && pageId === undefined) return storedAccountRoute();
+  return { authUser: normalizeAuthUser(authUser), pageId: normalizePageId(pageId) };
 }
 
 function accountUrl(url: string, authUser: string, pageId = ''): string {
@@ -467,11 +473,12 @@ async function handleWipe(msg: WipeRequest): Promise<any> {
     if (msg.mode === 'scan') {
       maMsg = { type: 'SYF_MA_SCAN', startMs: msg.startMs, endMs: msg.endMs };
     } else if (msg.mode === 'delete') {
-      maMsg = { type: 'SYF_MA_DELETE', startMs: msg.startMs, endMs: msg.endMs };
+      maMsg = { type: 'SYF_MA_DELETE', startMs: msg.startMs, endMs: msg.endMs, tokens: msg.tokens };
     } else {
       return { ok: false, mode, matched: [], error: 'unknown wipe mode' };
     }
-    const res = await sendToTab(tabId, maMsg);
+    // A lost reply doesn't mean a write failed. Only retry read-only messages.
+    const res = await sendToTab(tabId, maMsg, msg.mode === 'delete' ? 1 : 8);
     return res ?? { ok: false, mode, matched: [], error: 'no response' };
   } catch (e) {
     return { ok: false, mode, matched: [], error: String(e) };
@@ -486,17 +493,23 @@ async function handleWipe(msg: WipeRequest): Promise<any> {
   }
 }
 
-// Submit a feedback token by relaying to an open YouTube tab's bridge (used by
-// the standalone log page, which has no page session of its own).
-async function relayReplay(token: string): Promise<any> {
+// The options page identifies a row, never a free-standing token. Only the tab
+// with that row's account can read and replay the token using its live session.
+async function relayReplay(id: string, kind: 'undo' | 'redo'): Promise<any> {
+  const entry = (await enqueue(loadLog)).find(item => item.id === id);
+  if (!entry || !replayToken(entry, kind)) return { ok: false, error: 'stale-action' };
+  const owner = feedbackOwner(entry.owner);
+  if (!owner) return { ok: false, error: 'unknown-account' };
   const tabs = await chrome.tabs.query({ url: ['https://www.youtube.com/*', 'https://m.youtube.com/*'] });
-  const tab = tabs.find((t) => t.id);
-  if (!tab?.id) return { ok: false, error: 'no-youtube-tab' };
-  try {
-    return await chrome.tabs.sendMessage(tab.id, { type: 'SYF_DO_REPLAY', token } as SyfMessage);
-  } catch {
-    return { ok: false, error: 'relay-failed' };
+  for (const tab of tabs) {
+    if (tab.id === undefined) continue;
+    const result = await chrome.tabs.sendMessage(tab.id, { type: 'SYF_DO_REPLAY', id, kind, owner } satisfies SyfMessage);
+    // Only an explicit pre-submit refusal permits trying another tab. A lost
+    // reply, timeout or transport error might follow a successful POST.
+    if (result?.ok === false && result.error === 'account-mismatch' && result.attemptedSubmit === false) continue;
+    return result ?? { ok: false, error: 'relay-failed' };
   }
+  return { ok: false, error: tabs.length ? 'account-mismatch' : 'no-youtube-tab' };
 }
 
 // Toggle/read watch-history pause state by driving /feed/history in a background
@@ -509,7 +522,7 @@ async function handleHistory(action: 'toggle' | 'state', authUser?: string, page
     tabId = tab.id!;
     await waitTabComplete(tabId);
     await delay(3800);
-    const res = await sendToTab(tabId, { type: 'SYF_HISTORY_DO', action } as SyfMessage);
+    const res = await sendToTab(tabId, { type: 'SYF_HISTORY_DO', action }, action === 'toggle' ? 1 : 8);
     return (res as HistoryResult) ?? { ok: false, error: 'no-response' };
   } catch (e) {
     return { ok: false, error: String(e) };
@@ -568,7 +581,7 @@ async function fetchCommentsPage(
   pageToken: string | undefined,
   order: 'relevance' | 'time'
 ): Promise<CommentsPageResult> {
-  const key = (await loadSettings()).apiKey?.trim();
+  const key = (await enqueue(loadSettings)).apiKey?.trim();
   if (!key) return { ok: false, error: 'No API key set yet. Add one in settings.', reason: 'noKey' };
   const u = new URL(`${GAPI}/commentThreads`);
   u.searchParams.set('part', 'snippet,replies');
@@ -580,10 +593,13 @@ async function fetchCommentsPage(
   if (pageToken) u.searchParams.set('pageToken', pageToken);
   try {
     const res = await fetch(u.toString());
-    void bumpQuota(); // a response means the API processed the request (1 unit)
+    // Keep the worker alive through Safari's quota write. Failure to record the
+    // estimate must not discard a page the user already paid quota for.
+    await bumpQuota().catch(() => {});
     const body = await res.json().catch(() => null);
     if (!res.ok) return { ok: false, ...csMapError(res.status, body) };
-    const threads: CsThread[] = (body?.items ?? []).map((it: any) => {
+    if (!Array.isArray(body?.items)) return { ok: false, error: 'YouTube returned an unreadable comment page. Try again.' };
+    const threads: CsThread[] = body.items.map((it: any) => {
       const top = csNorm(it?.snippet?.topLevelComment, false);
       const replies: CsComment[] = (it?.replies?.comments ?? []).map((r: any) => csNorm(r, true));
       const totalReplyCount =
@@ -597,7 +613,7 @@ async function fetchCommentsPage(
 }
 
 async function fetchRepliesPage(parentId: string, pageToken: string | undefined): Promise<RepliesPageResult> {
-  const key = (await loadSettings()).apiKey?.trim();
+  const key = (await enqueue(loadSettings)).apiKey?.trim();
   if (!key) return { ok: false, error: 'No API key set.', reason: 'noKey' };
   const u = new URL(`${GAPI}/comments`);
   u.searchParams.set('part', 'snippet');
@@ -608,10 +624,11 @@ async function fetchRepliesPage(parentId: string, pageToken: string | undefined)
   if (pageToken) u.searchParams.set('pageToken', pageToken);
   try {
     const res = await fetch(u.toString());
-    void bumpQuota(); // a response means the API processed the request (1 unit)
+    await bumpQuota().catch(() => {}); // same quota handling as fetchCommentsPage
     const body = await res.json().catch(() => null);
     if (!res.ok) return { ok: false, ...csMapError(res.status, body) };
-    const replies: CsComment[] = (body?.items ?? []).map((r: any) => csNorm(r, true));
+    if (!Array.isArray(body?.items)) return { ok: false, error: 'YouTube returned an unreadable reply page. Try again.' };
+    const replies: CsComment[] = body.items.map((r: any) => csNorm(r, true));
     return { ok: true, replies, nextPageToken: body?.nextPageToken };
   } catch {
     return { ok: false, error: 'Couldn’t reach the YouTube API (network error).', reason: 'network' };
@@ -620,6 +637,7 @@ async function fetchRepliesPage(parentId: string, pageToken: string | undefined)
 
 chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false; // ignore anything not from our own contexts
+  const storageError = () => sendResponse({ ok: false, error: 'Couldn’t access extension storage.' });
   switch (msg?.type) {
     case 'SYF_PING':
       sendResponse({ ok: true, ts: Date.now() });
@@ -664,7 +682,7 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
       return true;
 
     case 'SYF_LOOKUP':
-      Promise.all([loadCache(), loadLog(), loadSettings()]).then(([c, log, settings]) => {
+      enqueue(() => Promise.all([loadCache(), loadLog(), loadSettings()])).then(([c, log, settings]) => {
         const ttlMs = (settings.feedbackTtlDays ?? 7) * 86_400_000;
         const v = c.videos[msg.videoId];
         const ch = msg.channelId ? c.channels[msg.channelId] : undefined;
@@ -693,17 +711,16 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
           nahActive: nahA ? { id: nahA.id, undoToken: nahA.undoToken } : undefined,
           hateActive: hateA ? { id: hateA.id, undoToken: hateA.undoToken } : undefined,
         });
-      });
+      }, storageError);
       return true;
 
     case 'SYF_LOG_ACTION': {
       const id = crypto.randomUUID();
       const entry: ActionLogEntry = { ...msg.entry, id, ts: Date.now(), undone: false };
       enqueue(async () => {
-        const log = await loadLog();
-        log.unshift(entry);
-        if (log.length > 1000) log.length = 1000;
+        const log = [entry, ...(await loadLog()).slice(0, 999)];
         await chrome.storage.local.set({ [ACTIONLOG_KEY]: log });
+        logMem = log;
       }).then(() => sendResponse({ ok: true, id }), (e) => sendResponse({ ok: false, error: String(e) }));
       return true;
     }
@@ -721,15 +738,15 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
                 (msg.match?.channelId ? e.channelId === msg.match.channelId : true)
             );
         if (target && !target.undone) {
-          target.undone = true;
-          target.undoneAt = Date.now();
-          await chrome.storage.local.set({ [ACTIONLOG_KEY]: log });
+          const updated = log.map(e => e === target ? { ...e, undone: true, undoneAt: Date.now() } : e);
+          await chrome.storage.local.set({ [ACTIONLOG_KEY]: updated });
+          logMem = updated;
         }
       }).then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: String(e) }));
       return true;
 
     case 'SYF_GET_LOG':
-      loadLog().then((log) => sendResponse({ ok: true, log }));
+      enqueue(loadLog).then((log) => sendResponse({ ok: true, log }), storageError);
       return true;
 
     case 'SYF_WIPE':
@@ -763,14 +780,32 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
     }
 
     case 'SYF_RELAY_REPLAY':
-      relayReplay(msg.token).then(sendResponse);
+      relayReplay(msg.id, msg.kind).then(sendResponse, () => sendResponse({ ok: false, error: 'relay-failed' }));
       return true;
 
     case 'SYF_HISTORY':
       handleHistory(msg.action, msg.authUser, msg.pageId).then(async (res) => {
-        if (res.ok && typeof res.paused === 'boolean') await patchSettings({ lastHistoryPaused: res.paused });
+        if (res.ok && typeof res.paused === 'boolean') await patchSettings({ lastHistoryPaused: res.paused }).catch(() => {});
         sendResponse(res);
       });
+      return true;
+
+    case 'SYF_SAVE_PLAYLIST':
+      if (!validPosition(msg.position)) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      enqueue(async () => {
+        if ((await loadSettings()).rememberPlaylists === false) return;
+        const { account, listId, videoId, index } = msg.position;
+        const stored = await chrome.storage.local.get(PLAYLISTS_KEY);
+        const rest = playlistPositions(stored[PLAYLISTS_KEY]).filter(p => p.listId !== listId || p.account !== account);
+        await chrome.storage.local.set({ [PLAYLISTS_KEY]: [{ account, listId, videoId, index }, ...rest].slice(0, MAX_PLAYLISTS) });
+      }).then(() => sendResponse({ ok: true }), storageError);
+      return true;
+
+    case 'SYF_CLEAR_PLAYLISTS':
+      enqueue(() => chrome.storage.local.remove([PLAYLISTS_KEY])).then(() => sendResponse({ ok: true }), storageError);
       return true;
 
     case 'SYF_PATCH_SETTINGS': {
@@ -794,7 +829,7 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
           });
         }
         sendResponse({ ok: true });
-      });
+      }).catch(storageError);
       return true;
     }
 
@@ -831,7 +866,8 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
           } else if (prev.id !== accountId || prev.authUser !== nextAuthUser || prev.pageId !== nextPageId) {
             await chrome.storage.local.set({ [ACCOUNT_KEY]: next });
           }
-        });
+        }).then(() => sendResponse({ ok: true }), storageError);
+        return true;
       }
       sendResponse({ ok: true });
       return false;
@@ -846,13 +882,16 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
       cacheDirty = false;
       // Ordered after pending writes so an in-flight save can't resurrect data.
       enqueue(async () => {
+        if (quotaFlushTimer) clearTimeout(quotaFlushTimer);
+        quotaFlushTimer = null;
+        quotaDirty = false;
         await chrome.storage.local.remove(ALL_STORAGE_KEYS);
         invalidateMem();
-      }).then(() => sendResponse({ ok: true }));
+      }).then(() => sendResponse({ ok: true }), storageError);
       return true;
 
     case 'SYF_STATS':
-      loadCache().then((c) => sendResponse({ ok: true, stats: c.stats }));
+      enqueue(loadCache).then((c) => sendResponse({ ok: true, stats: c.stats }), storageError);
       return true;
 
     case 'SYF_OPEN_COMMENT_SEARCH': {
@@ -884,19 +923,19 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
       return true;
 
     case 'SYF_COMMENTS_PAGE':
-      fetchCommentsPage(msg.videoId, msg.pageToken, msg.order === 'time' ? 'time' : 'relevance').then(sendResponse);
+      fetchCommentsPage(msg.videoId, msg.pageToken, msg.order === 'time' ? 'time' : 'relevance').then(sendResponse, storageError);
       return true;
 
     case 'SYF_COMMENT_REPLIES':
-      fetchRepliesPage(msg.parentId, msg.pageToken).then(sendResponse);
+      fetchRepliesPage(msg.parentId, msg.pageToken).then(sendResponse, storageError);
       return true;
 
     case 'SYF_GET_QUOTA':
-      getQuotaState().then(sendResponse);
+      enqueue(getQuotaState).then(sendResponse, storageError);
       return true;
 
     case 'SYF_RESET_QUOTA':
-      resetQuota().then(() => sendResponse({ ok: true }));
+      resetQuota().then(() => sendResponse({ ok: true }), storageError);
       return true;
 
     default:

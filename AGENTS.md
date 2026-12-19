@@ -22,6 +22,7 @@ YouTube. Personal project; owner is Seth. Main features:
 6. **Show thumbnail** — overlay the current video's original/highest-available thumbnail over the
    player so it can be compared against the video, then close it to return to playback.
 7. **Hide members-only videos** — optional local filtering of cards with YouTube's explicit membership badge.
+8. **Remember playlist position** — resume the last played video locally when opening a playlist at its first entry.
 
 The two feedback buttons work by capturing YouTube's internal feedback endpoints from
 recommendation cards and replaying them — **never fabricated**. They stay grayed (but still
@@ -32,6 +33,9 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 
 ## Status
 
+- **Playlist memory (2026-12-19)** — [docs/playlist-memory.md](docs/playlist-memory.md) covers automatic resume, the playlist-page link, account scoping, live settings and the 200-position cap. Never override a deliberate row selection or assume a missing index means the first video.
+- **Reliability pass (2026-12-19)** — feedback state follows the current video and mounted controls. Log replay verifies the row and fresh tab owner. Storage reads wait for queued writes. Chromium Forget recent deletes only the confirmed snapshot. [Comment search](docs/comment-search.md) can stop, resume and retry inside a page. Thumbnail overlays survive tab switches.
+- **Validation (2026-12-19)** — TypeScript, 129 offline tests, both release-mode web bundles and the local Chromium ZIP passed. No live browser, account writes, native builds, device installs or publication for this pass. [store-assets/seths-youtube-fixer.mp4](store-assets/seths-youtube-fixer.mp4) is the 20-second square promo with music and effects, outside extension bundles.
 - **Safari comment links (2026-11-18, iOS build 6):** Search matches open a per-tab desktop YouTube watch link and reveal the exact comment or reply by its timestamp permalink. See `docs/comment-search.md` for simulator verification and `docs/safari-ios.md` for the verified iPhone and iPad Pro installs.
 - **Home category navigation fix (2026-11-14):** `docs/home-topic-chip.md` covers removal of forced restore scrolling, which can clip earlier categories without updating YouTube's left arrow. Native clicks still restore offscreen chips; offline regression coverage added, live verification pending.
 - **README icon sync (2026-11-11):** `docs/images/icon128.png` now uses the approved play/wrench artwork. `scripts/export-icons.ps1` includes this README asset so future exports keep it identical to the 128px extension icon.
@@ -68,7 +72,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   `videoIndex`). Clicking a video link triggers a **click-time capture** of that exact video
   (`CAPTURE_VIDEO` → bridge `videoIndex`, falling back to the live element data) so fast clicks still
   cache the clicked video. On a watch page, the two feedback buttons light up when a token is
-  cached. **Clicks are DRY-RUN — nothing is POSTed yet.** Measure with `node scripts/measure-feedback.mjs`.
+  cached. This was the dry-run phase. Production clicks now send real feedback. Measure with `node scripts/measure-feedback.mjs`.
   - **Root-cause fix (2026-06-16): sidebar-clicked videos stayed gray.** `window.ytInitialData` is
     **frozen at the first full page load** — after an SPA navigation (clicking sidebar videos while
     watching) it never updates, *and* YouTube serves the new "watch next" data **with no `/next`
@@ -87,9 +91,8 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   Auth = `Authorization: SAPISIDHASH <ts>_<sha1(ts SAPISID origin)>` + `X-Goog-AuthUser`,
   `X-Origin`, innertube context/client from `ytcfg`. A home-feed token replayed on the watch
   page returned `feedbackResponses:[{isProcessed:true}]`. So same-session capture→replay is
-  confirmed (cross-session/aged tokens still untested). Bridge exposes `submitFeedback()` and a
-  `REPLAY` message handler; `window.__syfSubmitFeedback(token)` is the test hook
-  (`scripts/validate-replay.mjs`).
+  confirmed (cross-session/aged tokens still untested). The old bridge test hook and
+  page-world replay handler were removed in the security pass below.
   - **Undo caveat:** the "Not interested" response has NO undo token — only "Tell us why" reason
     tokens. There is no clean programmatic undo for the watch-page action *from the response itself*
     (real Undo lives in the feed's replacement card). Don't show a fake Undo; the toggled "✓" state
@@ -109,8 +112,12 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
     matches our captured index, it's logged `source:'native'` (undoable). Limitation: only matches
     videos captured classically — native actions on `lockupViewModel` cards can't be identified.
   - Verified net-neutral via `scripts/{test-toggle-log,test-native,test-undo,validate-replay}.mjs`.
-  - NOTE: bridge exposes `window.__syfDebug` (tokenIndex peek) for tests — gate/remove before any
-    wider distribution (a page script could read a cached feedback token).
+  - The `window.__syfDebug` test hook is compiled only for explicit development builds.
+  - On navigation, retire old tokens before the new async lookup. Ignore stale results,
+    keep the original submission metadata and require a confirmed processed response.
+    Log Undo/Redo takes an entry ID and direction. The worker and isolated tab check
+    the log, and the tab checks refreshed account/slot/Brand data before sending.
+    Entries with no known owner stay readable. Only a pre-submit mismatch can try another tab.
 - **UX:** grayed "Less like this"/"Don't recommend channel" buttons stay clickable — clicking a
   grayed one shows a toast explaining why it's unavailable (`showToast`). Bar buttons: **Less like
   this** · **Don't recommend channel** · **⏸ Pause history** · **Forget recent** · **Find in
@@ -168,7 +175,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   - **Remember Home topic chip:** `docs/home-topic-chip.md` covers saving, native-click restoration,
     hydration, and tests. Leave strip scrolling/arrows to YouTube and keep the grid mask short.
     Settings include
-    `hideShorts`, `hideRecommendedPlaylists`, `rememberHomeChip`, `rememberedHomeChip`,
+    `hideShorts`, `hideRecommendedPlaylists`, `rememberPlaylists`, `rememberHomeChip`, `rememberedHomeChip`,
     `hideMembersOnly`, `membersOnlyChannelExceptions`, `feedbackTtlDays`, `maxCacheVideos`, `lastHistoryPaused`, `dismissedWarnings`. No current setting
     needs a page reload (all apply live).
 - **Release prep (2026-06-17 — public-release pass):** rewrote `README.md` for end users
@@ -247,11 +254,6 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
 - **Security & known residuals** (from the 2026-06-16 adversarial review; fixes landed for storage
   races, the debug globals, CSP, sender check, and transient-vs-permanent history backoff). Still
   open, low-risk for personal single-account English use — revisit before any wider distribution:
-  - The MAIN-world bridge still does the authenticated `/youtubei/v1/feedback` POST and accepts a
-    `to-page` `REPLAY` `postMessage` whose guard fields are page-forgeable. A script already running
-    in the youtube.com MAIN world could trigger feedback writes (bounded to the feedback actions /
-    history pause — not account takeover). Proper fix: nonce-gate the channel, or move submission to the isolated world
-    (read SAPISID from `document.cookie` + `ytcfg` from the inline script).
   - History button label is driven by cached `lastHistoryPaused` (default = assume ON). The *action
     and toast are always correct* (the toggle reads live state from /feed/history first), but on a
     fresh install / after toggling via YouTube's own UI the pre-click label can be stale until the
@@ -266,10 +268,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
   - Settings dialog frames `options.html` from youtube.com (needed for the feature); a malicious
     youtube.com page could clickjack the one-click Undo/Redo (Reset is behind a native confirm). The
     CSP blocks non-youtube origins.
-  - `relayReplay` targets the first open youtube.com tab — a multi-account user could submit a token
-    against the wrong account. (Partially mitigated by the account-switch detection below: a token
-    captured under a different account is cleared once we see the account change, and submits now
-    carry the live `X-Goog-AuthUser`. The "first open tab" relay target itself is still naive.)
+  - The account-aware log relay needs live verification with multiple YouTube tabs and Brand accounts.
   - **(Feature 3) declarativeNetRequest strips `X-Frame-Options`/CSP** on framed
     `https://www.youtube.com/watch` sub_frames so the comment-search window can embed the real page.
     Scoped to watch pages (not `/embed/`) and enabled only while a search window is open, but
@@ -310,8 +309,11 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
     through `/b/` or a `pageId` query; it uses the active YouTube session (`authuser` slot plus the
     selected channel context already present in the tab). The scanner's token/timestamp DOM still
     matches there (`data-token`/`data-date`; read-only live check found 100 rows).
-  - Caveat: timestamps are minute-precision, assumed "today" (yesterday if the time is in the
-    future). Deletion re-scans after each click (DOM mutates).
+  - Timestamps are minute-precision. Parse YYYYMMDD and YYYY-MM-DD dates when available.
+    For undated rows infer today or yesterday. Only a time outside activity cards can
+    act as a shared header. Chromium sends the remaining reviewed tokens to the helper
+    after confirmation. Never rescan to expand a delete, retry an unconfirmed write,
+    or borrow another account’s Brand route for an explicit personal account.
   - Adapter A (UI click) is dead: the confirm "Delete" is a Material Web button (`VfPpkd-LgbsSe`)
     requiring a TRUSTED event, which content scripts can't dispatch (verified: `.click()` and full
     pointer sequences leave the count unchanged).
@@ -381,7 +383,7 @@ ids stay `nah` / `hate-channel`** and the cache/log keys are unchanged.
     settings). `updateFindCommentsButton()` keeps it live on settings change.
   - Verified via `scripts/test-comment-search.mjs` (button state, window opens, real search, divider
     drag, bottom-pane frames + signed-in + scrolled-to-comment; screenshots in `test-results/`).
-- **Open / next options:** validate the real delete (small window); more Feature 1 coverage
+- **Open / next options:** more Feature 1 coverage
   (lockupViewModel), Hate end-to-end, aged replay. Possible Feature-3 extras: reuse one search window
   instead of opening a new one each click, paste a URL to search another video, regex
   match, remember the divider position.
@@ -490,7 +492,7 @@ correct `watch?v=`/`/channel/UC…` links — does not mutate the stored log).
 
 ## Commands
 
-- `npm run test:unit` — offline Home-chip restoration, comment matching, membership, and Safari/mobile DOM/runtime tests, no browser control.
+- `npm run test:unit` — offline playlist, storage, feedback, activity, Home-chip, comment, membership and Safari/mobile DOM/runtime tests, no browser control.
 - `node scripts/capture-readme.mjs --allow-browser-control` — requires explicit browser-control permission for the run; captures four current UI images into `test-results/readme-shots/` for review before copying to `docs/images/`. Uses the dedicated test profile and real public comments; restores Whole words and performs no feedback/history actions. The older `release-shots.mjs` also clears feedback data and applies/undoes feedback, so do not use it for a screenshot-only request.
 - `npm run build:safari` / `npm run watch:safari` — Safari bundle to `dist-safari/`.
 - `npm run safari:check` — native WebKit manifest validation + unsigned iOS build over SSH.

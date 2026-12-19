@@ -11,13 +11,16 @@ import {
 } from '../common/messages';
 import { isVideoId, membersOnlyCss, MEMBER_VIDEO_CAP, type MemberVideoState } from '../common/members-only';
 import { isChannelId } from '../common/channel-exceptions';
+import { ACTIONLOG_KEY, FEEDBACK_KEY, feedbackOwner, replayToken, type FeedbackOwner } from '../common/feedback';
 import { IS_SAFARI, youtubeOrigin } from '../common/platform';
 import { HOME_CHIP_SELECTOR, isMobileYouTube, watchMount, playerHost } from '../common/youtube-page';
 import { withTimeout } from '../common/async';
 import { showToast } from './toast';
+import { PlaylistMemory } from './playlist-memory';
 
 const TAG = '[SYF]';
 const BAR_ID = 'syf-bar';
+const playlists = new PlaylistMemory();
 const HOME_CHIP_RETRY_MS = 12_000;
 const HOME_CHIP_RETRY_DELAY_MS = 300;
 const HOME_CHIP_CLICK_DEBOUNCE_MS = 1_500;
@@ -77,8 +80,11 @@ interface ActionState {
   activeUndoToken?: string;
 }
 
+type FeedbackAction = 'nah' | 'hate-channel';
 const buttons: Record<string, HTMLButtonElement> = {};
-const state: Record<string, ActionState> = { nah: {}, 'hate-channel': {} };
+const state: Record<FeedbackAction, ActionState> = { nah: {}, 'hate-channel': {} };
+// Repeated player updates and toolbar replacements must respect a request in flight.
+const pendingFeedback = new Map<string, { label: string }>();
 let current: { videoId?: string; channelId?: string; channelName?: string; title?: string } = {};
 let settings: SyfSettings = { ...DEFAULT_SETTINGS };
 let historyInfo: { token?: string | null; paused?: boolean | null; found?: boolean } = {};
@@ -109,6 +115,7 @@ function renderMembersOnlyFilter(): void {
 
 function applySettings(s: SyfSettings): void {
   settings = s;
+  playlists.enable(s.rememberPlaylists !== false);
   const hideRecommendedPlaylists = !!(s.hideRecommendedPlaylists ?? s.hideHomePlaylists);
   document.documentElement.classList.toggle('syf-hide-shorts', !!s.hideShorts);
   document.documentElement.classList.toggle('syf-hide-recommended-playlists', hideRecommendedPlaylists);
@@ -229,6 +236,14 @@ async function toggleHistory(): Promise<void> {
 }
 chrome.storage.local.get(SETTINGS_KEY).then((o) => applySettings({ ...DEFAULT_SETTINGS, ...(o[SETTINGS_KEY] ?? {}) }));
 chrome.storage.onChanged.addListener((changes, area) => {
+  // An undo or reset in Settings or another tab must retire the old controls immediately.
+  if (area === 'local' && (changes[ACTIONLOG_KEY] || (changes[FEEDBACK_KEY] && !changes[FEEDBACK_KEY].newValue))) {
+    const log = changes[ACTIONLOG_KEY]?.newValue;
+    // Reset removes the cache. Account switches replace the action log with an empty list.
+    if (!Array.isArray(log) || !log.length) pendingFeedback.clear();
+    clearAvailability();
+    void refreshAvailability();
+  }
   if (area === 'local' && changes[SETTINGS_KEY]) {
     applySettings({ ...DEFAULT_SETTINGS, ...(changes[SETTINGS_KEY].newValue ?? {}) });
   }
@@ -748,18 +763,41 @@ function youtubeActivityLink(): string {
   return `<a class="syf-activity-link" href="${youtubeActivityUrl()}" target="_blank" rel="noopener">YouTube activity</a>`;
 }
 
-async function submitFeedback(token: string): Promise<any> {
+const accountMismatch = { ok: false, error: 'account-mismatch', attemptedSubmit: false };
+
+function matchesOwner(expected: FeedbackOwner, cfg: Partial<FeedbackOwner> | null | undefined): boolean {
+  const actual = feedbackOwner(cfg);
+  return !!actual && actual.accountId === expected.accountId && actual.authUser === expected.authUser && actual.pageId === expected.pageId;
+}
+
+async function replayLogAction(msg: Extract<SyfMessage, { type: 'SYF_DO_REPLAY' }>): Promise<any> {
+  if (!msg.owner || !matchesOwner(msg.owner, ytConfig)) return accountMismatch;
+  // Force a fresh page-world config read before using an idle tab's session.
+  const previous = ytConfig;
+  requestConfig();
+  for (let i = 0; i < 10 && ytConfig === previous; i++) await new Promise(r => setTimeout(r, 100));
+  if (ytConfig === previous || !matchesOwner(msg.owner, ytConfig)) return accountMismatch;
+  const log = (await chrome.storage.local.get(ACTIONLOG_KEY))[ACTIONLOG_KEY];
+  const entry = Array.isArray(log) ? log.find(item => item.id === msg.id) : undefined;
+  const token = replayToken(entry, msg.kind);
+  if (!token || !matchesOwner(msg.owner, entry?.owner)) return { ok: false, error: 'stale-action' };
+  return replay(token, msg.kind === 'undo' ? 'undo' : 'apply', msg.owner);
+}
+
+async function submitFeedback(token: string, owner?: FeedbackOwner): Promise<any> {
   // Give a just-loaded page a moment to deliver its config before giving up.
   for (let i = 0; i < 25 && !ytConfig?.context; i++) await new Promise((r) => setTimeout(r, 100));
   const cfg = ytConfig;
   if (!cfg?.context) return { ok: false, error: 'no-config' };
   try {
+    const authorization = await sapisidHash();
+    if (owner && (!matchesOwner(owner, cfg) || !matchesOwner(owner, ytConfig))) return accountMismatch;
     const res = await fetch(`${YT_ORIGIN}/youtubei/v1/feedback?key=${cfg.apiKey}&prettyPrint=false`, {
       method: 'POST',
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: await sapisidHash(),
+        Authorization: authorization,
         'X-Origin': YT_ORIGIN,
         // Target the account the user is actually viewing, not a hardcoded slot 0 — otherwise a
         // multi-login user who switched accounts would submit feedback as their primary account.
@@ -775,21 +813,21 @@ async function submitFeedback(token: string): Promise<any> {
       }),
     });
     const json = await res.json().catch(() => null);
-    return { ok: res.ok, status: res.status, json };
+    return { ok: res.ok, status: res.status, json, owner: feedbackOwner(cfg) };
   } catch (e) {
     return { ok: false, error: String(e) };
   }
 }
 
 // `mode` is unused now (kept for call-site clarity); a 12s guard keeps the UI from hanging.
-function replay(token: string, _mode: 'apply' | 'undo'): Promise<any> {
+function replay(token: string, _mode: 'apply' | 'undo', owner?: FeedbackOwner): Promise<any> {
   return Promise.race([
-    submitFeedback(token),
+    submitFeedback(token, owner),
     new Promise<any>((resolve) => setTimeout(() => resolve({ ok: false, error: 'timeout' }), 12000)),
   ]);
 }
 function replayOk(res: any): boolean {
-  return !!(res?.ok && (res?.json?.feedbackResponses?.[0]?.isProcessed ?? true));
+  return res?.ok === true && res?.json?.feedbackResponses?.[0]?.isProcessed === true;
 }
 
 interface DirectHistoryResult extends HistoryResult {
@@ -952,15 +990,20 @@ async function toggleHistoryFromActiveTab(): Promise<DirectHistoryResult> {
 }
 
 // --- button rendering ---
-function renderButton(action: 'nah' | 'hate-channel'): void {
+function renderButton(action: FeedbackAction): void {
   const btn = buttons[action];
   const s = state[action];
   if (!btn) return;
-  if (s.activeId) {
+  const pending = pendingFeedback.get(`${current.videoId}:${action}`);
+  if (pending) {
+    btn.disabled = true;
+    btn.dataset.state = 'loading';
+    btn.textContent = pending.label;
+  } else if (s.activeId) {
     btn.disabled = false;
     btn.dataset.state = 'sent';
     btn.textContent = SENT_LABELS[action];
-    btn.title = 'Click to undo.';
+    btn.title = s.activeUndoToken ? 'Click to undo.' : 'YouTube didn’t provide an undo option for this action.';
   } else if (s.token) {
     btn.disabled = false;
     btn.dataset.state = 'ready';
@@ -975,55 +1018,55 @@ function renderButton(action: 'nah' | 'hate-channel'): void {
   }
 }
 
-function showError(action: 'nah' | 'hate-channel', status?: number): void {
+function showError(action: FeedbackAction, status?: number): void {
   const btn = buttons[action];
   btn.dataset.state = 'error';
   btn.textContent = 'Failed';
-  btn.title = `Token rejected (status ${status ?? '?'}). Browse to recapture a fresh one.`;
+  btn.title = `YouTube didn’t confirm this action (status ${status ?? '?'}).`;
   setTimeout(() => renderButton(action), 3500);
 }
 
-async function onToggle(action: 'nah' | 'hate-channel'): Promise<void> {
+async function onToggle(action: FeedbackAction): Promise<void> {
+  // The URL can change before YouTube sends its navigation event or we render a frame.
+  const target = current;
+  if (!target.videoId || target.videoId !== getVideoId()) return;
+  const key = `${target.videoId}:${action}`;
+  if (pendingFeedback.has(key)) return;
   const s = state[action];
-  const btn = buttons[action];
-  if (s.activeId) {
-    // toggle OFF (undo)
-    if (!s.activeUndoToken) return;
-    btn.disabled = true;
-    btn.dataset.state = 'loading';
-    btn.textContent = 'Undoing…';
-    const res = await replay(s.activeUndoToken, 'undo');
-    if (replayOk(res)) {
-      await chrome.runtime.sendMessage({ type: 'SYF_MARK_UNDONE', id: s.activeId } as SyfMessage);
-      console.log(TAG, action, 'undone');
-    }
-    await refreshAvailability();
-  } else if (s.token) {
-    // toggle ON (apply)
-    btn.disabled = true;
-    btn.dataset.state = 'loading';
-    btn.textContent = 'Sending…';
-    const res = await replay(s.token, 'apply');
+  const token = s.activeId ? s.activeUndoToken : s.token;
+  if (!token) {
+    if (s.activeId) showToast('YouTube didn’t provide an undo option for this action.');
+    return;
+  }
+  const request = { label: s.activeId ? 'Undoing…' : 'Sending…' };
+  pendingFeedback.set(key, request);
+  renderButton(action);
+  try {
+    const res = await replay(token, s.activeId ? 'undo' : 'apply');
+    if (pendingFeedback.get(key) !== request) return; // Reset or account switch while waiting.
     if (!replayOk(res)) {
-      showError(action, res?.status);
+      if (getVideoId() === target.videoId) showError(action, res?.status);
       return;
     }
-    await chrome.runtime.sendMessage({
-      type: 'SYF_LOG_ACTION',
-      entry: {
-        type: action === 'nah' ? 'notInterested' : 'dontRecommendChannel',
-        source: 'app',
-        videoId: current.videoId,
-        channelId: current.channelId,
-        title: current.title,
-        channelName: current.channelName,
-        actionToken: s.token,
-        undoToken: s.undoToken,
-      },
-    } as SyfMessage);
-    console.log(TAG, action, 'submitted');
-    await refreshAvailability();
+    // Playback may have advanced during submission. Keep the original metadata and token together.
+    const change: SyfMessage = s.activeId
+      ? { type: 'SYF_MARK_UNDONE', id: s.activeId }
+      : { type: 'SYF_LOG_ACTION', entry: {
+          ...target,
+          owner: res.owner,
+          type: action === 'nah' ? 'notInterested' : 'dontRecommendChannel',
+          source: 'app',
+          actionToken: token,
+          undoToken: s.undoToken,
+        } };
+    const result = await chrome.runtime.sendMessage(change);
+    if (!result?.ok) throw new Error('Could not update feedback log');
+  } catch {
+    if (!notifyIfContextLost()) showToast('Couldn’t update the local feedback log. Check YouTube before trying again.');
+  } finally {
+    if (pendingFeedback.get(key) === request) pendingFeedback.delete(key);
   }
+  await refreshAvailability();
 }
 
 function openWipePresets(): void {
@@ -1070,7 +1113,7 @@ function openWipePresets(): void {
   const cmin = panel.querySelector('#syf-wipe-cmin') as HTMLInputElement;
   const go = () => {
     const v = Number(cmin.value);
-    if (v > 0) open(v);
+    if (cmin.reportValidity() && v > 0) open(v);
   };
   panel.querySelector('#syf-wipe-go')!.addEventListener('click', go);
   cmin.addEventListener('keydown', (e) => {
@@ -1218,27 +1261,41 @@ function findMount(): HTMLElement | null {
 
 // Tracks the videoId we last sent a SYF_LOOKUP for, so ensureBar()'s per-tick
 // schedule (MutationObserver / 3s poll / nav events) doesn't re-message the SW on
-// every frame while idle/scrolling — only on a genuine video change. WATCH_CONTEXT,
-// CAPTURE and NATIVE_ACTION still call refreshAvailability() directly when tokens change.
+// every frame while idle/scrolling. Player context and action log updates refresh directly.
 let lastRefreshedVideoId: string | null = null;
+let lookupVersion = 0;
+
+function syncWatchVideo(videoId: string | null): void {
+  if ((current.videoId ?? null) === videoId) return;
+  closeThumbnailOverlay(false);
+  current = videoId ? { videoId } : {};
+  // Never carry an actionable token across a route change, even during a slow lookup.
+  clearAvailability();
+}
+
+function clearAvailability(): void {
+  lastRefreshedVideoId = null;
+  lookupVersion++;
+  state.nah = {};
+  state['hate-channel'] = {};
+  renderButton('nah');
+  renderButton('hate-channel');
+}
 
 async function refreshAvailability(): Promise<void> {
   const videoId = getVideoId();
+  syncWatchVideo(videoId);
+  if (!videoId || !buttons.nah?.isConnected || !buttons['hate-channel']?.isConnected) return;
+  const version = ++lookupVersion;
   lastRefreshedVideoId = videoId;
-  if (!buttons['nah'] || !buttons['hate-channel']) return;
-  if (!videoId) {
-    state.nah = {};
-    state['hate-channel'] = {};
-    renderButton('nah');
-    renderButton('hate-channel');
-    return;
-  }
   try {
     const r = (await chrome.runtime.sendMessage({
       type: 'SYF_LOOKUP',
       videoId,
       channelId: current.channelId,
     } as SyfMessage)) as LookupResult | undefined;
+    if (version !== lookupVersion || videoId !== getVideoId()) return;
+    if (!r?.ok) throw new Error('Lookup unavailable');
     state.nah = {
       token: r?.nahToken,
       undoToken: r?.nahUndoToken,
@@ -1254,6 +1311,8 @@ async function refreshAvailability(): Promise<void> {
     renderButton('nah');
     renderButton('hate-channel');
   } catch {
+    if (version !== lookupVersion || videoId !== getVideoId()) return;
+    clearAvailability(); // Retry a failed lookup on the next scheduled check.
     notifyIfContextLost(); // SW waking is fine; an orphaned context is not
   }
 }
@@ -1279,17 +1338,12 @@ function notifyIfContextLost(): boolean {
 
 function ensureBar(): void {
   const videoId = getVideoId();
+  syncWatchVideo(videoId);
   if (!videoId) {
-    closeThumbnailOverlay(false);
     document.getElementById(BAR_ID)?.remove();
-    current = {};
     // Off a watch page: keep observing so we re-inject when the user navigates back.
     observeForChanges();
     return;
-  }
-  if (videoId !== current.videoId) {
-    closeThumbnailOverlay(false);
-    current = { videoId };
   }
 
   if (!document.getElementById(BAR_ID)) {
@@ -1300,6 +1354,7 @@ function ensureBar(): void {
       return;
     }
     mount.prepend(buildBar());
+    lastRefreshedVideoId = null; // YouTube can replace the entire mount without changing videos.
     console.log(TAG, 'bar injected for video', videoId);
     chrome.runtime?.sendMessage?.({ type: 'SYF_INJECTED', videoId } as SyfMessage).catch(() => {});
   }
@@ -1308,7 +1363,7 @@ function ensureBar(): void {
   // bar (see observeForChanges / schedule). Without this, every scroll-driven DOM
   // mutation kept firing schedule()/SW lookups for the whole session.
   stopObserving();
-  // Only re-query the SW on a real video change, not on every schedule tick.
+  // Re-query the SW on a video change or fresh mount, never on every schedule tick.
   if (videoId !== lastRefreshedVideoId) void refreshAvailability();
 }
 
@@ -1345,6 +1400,9 @@ window.addEventListener('message', (e: MessageEvent) => {
       chrome.runtime?.sendMessage?.({ type: 'SYF_CAPTURE', items: d.items } as SyfMessage).catch(() => {});
       break;
     case 'WATCH_CONTEXT':
+      if (!d.videoId || d.videoId !== getVideoId()) break;
+      playlists.watch(d.videoId, d.playlistIndex);
+      syncWatchVideo(d.videoId);
       current = { videoId: d.videoId, channelId: d.channelId, channelName: d.channelName, title: d.title };
       void refreshAvailability();
       break;
@@ -1359,6 +1417,7 @@ window.addEventListener('message', (e: MessageEvent) => {
         pageId: d.pageId,
       };
       reportAccount(d.accountId, d.authUser, d.pageId);
+      playlists.setAccount(d.accountId || d.pageId || 'slot-' + activeAuthUser());
       scheduleHomeChipMemory();
       break;
     }
@@ -1370,6 +1429,7 @@ window.addEventListener('message', (e: MessageEvent) => {
           entry: {
             type: i.type,
             source: 'native',
+            owner: feedbackOwner(ytConfig),
             videoId: i.videoId,
             channelId: i.channelId,
             title: i.title,
@@ -1380,7 +1440,6 @@ window.addEventListener('message', (e: MessageEvent) => {
         } as SyfMessage)
         .catch(() => {});
       console.log(TAG, 'native action captured:', i.type, i.videoId || i.channelId);
-      setTimeout(() => void refreshAvailability(), 500);
       break;
     }
     case 'NATIVE_UNDO': {
@@ -1391,7 +1450,6 @@ window.addEventListener('message', (e: MessageEvent) => {
           match: { type: i.type, videoId: i.videoId, channelId: i.channelId },
         } as SyfMessage)
         .catch(() => {});
-      setTimeout(() => void refreshAvailability(), 500);
       break;
     }
     case 'HISTORY_INFO':
@@ -1404,7 +1462,7 @@ window.addEventListener('message', (e: MessageEvent) => {
 // runs on /feed/history, where the bridge extracts the pause/resume token).
 chrome.runtime.onMessage.addListener((msg: SyfMessage, _sender, sendResponse) => {
   if (msg?.type === 'SYF_DO_REPLAY') {
-    replay(msg.token, 'apply').then((result) => sendResponse(result));
+    replayLogAction(msg).then(sendResponse, () => sendResponse({ ok: false, error: 'relay-failed' }));
     return true; // async
   }
   if (msg?.type === 'SYF_HISTORY_DO') {
@@ -1474,6 +1532,7 @@ function schedule(): void {
       scheduleHomeChipMemory();
     }
     ensureBar();
+    playlists.update();
     ensureHomeChipMemory();
   });
 }
@@ -1511,7 +1570,9 @@ function stopObserving(): void {
 // A navigation tears down our bar; re-arm the observer so we catch the new mount as
 // the page re-renders, then ensureBar() disconnects it again once the bar is in place.
 function onNav(): void {
-  closeThumbnailOverlay(false);
+  // Visibility and hydration events also call onNav. Keep the paused thumbnail
+  // open across those so the user can still close it and resume playback.
+  if (thumbnailOverlay && (current.videoId !== getVideoId() || !thumbnailOverlay.isConnected)) closeThumbnailOverlay(false);
   lastHomeChipAutoKey = '';
   scheduleHomeChipMemory();
   observeForChanges();

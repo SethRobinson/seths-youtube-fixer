@@ -1,9 +1,11 @@
 // Typed messages between content script, popup, options, and the service worker.
 import { FEEDBACK_KEY, ACTIONLOG_KEY, DEFAULT_CACHE_CAP } from './feedback';
-import type { CaptureItem, FeedbackStats, FeedbackType, ActionLogEntry } from './feedback';
+import type { CaptureItem, FeedbackStats, FeedbackType, ActionLogEntry, FeedbackOwner } from './feedback';
 import type { MemberChannelException } from './channel-exceptions';
+import type { PlaylistPosition } from './playlists';
 
 export interface NewActionInput {
+  owner?: FeedbackOwner;
   type: FeedbackType;
   source: 'app' | 'native';
   videoId?: string;
@@ -28,17 +30,19 @@ export type SyfMessage =
     }
   | { type: 'SYF_GET_LOG' }
   | { type: 'SYF_WIPE'; mode: 'scan'; startMs: number; endMs: number; authUser?: string; pageId?: string }
-  | { type: 'SYF_WIPE'; mode: 'delete'; startMs: number; endMs: number; authUser?: string; pageId?: string }
+  | { type: 'SYF_WIPE'; mode: 'delete'; startMs: number; endMs: number; tokens: string[]; authUser?: string; pageId?: string }
   | { type: 'SYF_WIPE'; mode: 'delete-token'; token: string; authUser?: string; pageId?: string }
   | { type: 'SYF_MA_SCAN'; startMs: number; endMs: number }
-  | { type: 'SYF_MA_DELETE'; startMs: number; endMs: number }
+  | { type: 'SYF_MA_DELETE'; startMs: number; endMs: number; tokens: string[] }
   | { type: 'SYF_OPEN_OPTIONS' }
   | { type: 'SYF_OPEN_PAGE'; page: 'wipe'; minutes?: number; authUser?: string; pageId?: string }
-  | { type: 'SYF_RELAY_REPLAY'; token: string }
-  | { type: 'SYF_DO_REPLAY'; token: string }
+  | { type: 'SYF_RELAY_REPLAY'; id: string; kind: 'undo' | 'redo' }
+  | { type: 'SYF_DO_REPLAY'; id: string; kind: 'undo' | 'redo'; owner: FeedbackOwner }
   | { type: 'SYF_HISTORY'; action: 'toggle' | 'state'; authUser?: string; pageId?: string }
   | { type: 'SYF_HISTORY_DO'; action: 'toggle' | 'state' }
   | { type: 'SYF_PATCH_SETTINGS'; patch: Partial<SyfSettings> }
+  | { type: 'SYF_SAVE_PLAYLIST'; position: PlaylistPosition }
+  | { type: 'SYF_CLEAR_PLAYLISTS' }
   | { type: 'SYF_ADD_MEMBER_EXCEPTION'; input: string }
   | { type: 'SYF_REMOVE_MEMBER_EXCEPTION'; channelId: string }
   | { type: 'SYF_OPEN_COMMENT_SEARCH'; videoId: string; title?: string; expiresAt?: number }
@@ -144,6 +148,7 @@ export interface RepliesPageResult {
 }
 
 export const SETTINGS_KEY = 'syf.settings';
+export const PLAYLISTS_KEY = 'syf.playlists';
 
 // "Find in comments" scan cap: how many comments (incl. replies) a single scan loads before
 // pausing for "Load more". Comments are NOT persisted (held in memory only while the window is
@@ -191,6 +196,7 @@ export interface SyfSettings {
   membersOnlyChannelExceptions?: MemberChannelException[]; // manually allowed channels, stored by stable ID
   hideHomePlaylists?: boolean; // legacy setting key; honored as a fallback for hideRecommendedPlaylists
   rememberHomeChip?: boolean; // remember the last non-All YouTube Home topic chip and replay it on Home
+  rememberPlaylists?: boolean;
   rememberedHomeChip?: RememberedHomeChip | null; // visible chip label + optional account metadata
   lastHistoryPaused?: boolean; // cached watch-history state for the bar toggle label
   dismissedWarnings?: Record<string, boolean>; // "don't show again" flags (e.g. { history: true })
@@ -210,8 +216,9 @@ export const DEFAULT_SETTINGS: SyfSettings = {
   hideMembersOnly: false,
   membersOnlyChannelExceptions: [],
   rememberHomeChip: true,
+  rememberPlaylists: true,
   rememberedHomeChip: null,
 };
 
 // Storage keys cleared by "Reset data for this extension".
-export const ALL_STORAGE_KEYS = [FEEDBACK_KEY, ACTIONLOG_KEY, SETTINGS_KEY, QUOTA_KEY, ACCOUNT_KEY];
+export const ALL_STORAGE_KEYS = [FEEDBACK_KEY, ACTIONLOG_KEY, SETTINGS_KEY, QUOTA_KEY, ACCOUNT_KEY, PLAYLISTS_KEY];

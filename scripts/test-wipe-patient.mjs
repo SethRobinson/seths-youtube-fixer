@@ -11,8 +11,8 @@ await wait(1500);
 const id = await findExtensionId(context);
 const ext = await context.newPage();
 await ext.goto(`chrome-extension://${id}/options/options.html`);
-const send = (mode, startMs, endMs) =>
-  ext.evaluate(({ mode, startMs, endMs }) => chrome.runtime.sendMessage({ type: 'SYF_WIPE', mode, startMs, endMs }), { mode, startMs, endMs });
+const send = (mode, startMs, endMs, tokens) =>
+  ext.evaluate((msg) => chrome.runtime.sendMessage(msg), { type: 'SYF_WIPE', mode, startMs, endMs, tokens });
 
 const yt = await context.newPage();
 await yt.goto('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { waitUntil: 'domcontentloaded' });
@@ -45,7 +45,9 @@ if (!before) {
 }
 
 const now = Date.now();
-const del = await send('delete', now - 20 * 60_000, now);
+const winStart = now - 20 * 60_000;
+const tokens = before.matched.filter((item) => item.ms >= winStart && item.ms <= now).map((item) => item.token);
+const del = await send('delete', winStart, now, tokens);
 console.log(`DELETE: ok=${del?.ok} deleted=${del?.deleted} err=${del?.error || '-'}`);
 await wait(3000);
 const after = await send('scan', now - 20 * 60_000, now);

@@ -120,9 +120,11 @@ async function searchRuntime(safari, settings = {}, pages = [{ ok: true, threads
     storage: { local: { async get() { return { 'syf.settings': structuredClone(settings) }; } } },
     runtime: { async sendMessage(message) {
       messages.push(message);
-      if (message.type === 'SYF_COMMENTS_PAGE') {
+      if (message.type === 'SYF_COMMENTS_PAGE' || message.type === 'SYF_COMMENT_REPLIES') {
         assert.ok(pages.length, 'Unexpected API request');
-        return structuredClone(pages.shift());
+        const page = pages.shift();
+        if (page instanceof Error) throw page;
+        return structuredClone(await page);
       }
       if (message.type === 'SYF_PATCH_SETTINGS') Object.assign(settings, message.patch);
       return { ok: true, used: 1, limit: 10000 };
@@ -135,7 +137,9 @@ async function searchRuntime(safari, settings = {}, pages = [{ ok: true, threads
   const wholeWords = document.querySelector('#cs-whole-words');
   return {
     document, query, wholeWords, settings, messages,
-    calls: () => messages.filter((m) => m.type === 'SYF_COMMENTS_PAGE').length,
+    calls: () => messages.filter((m) => m.type === 'SYF_COMMENTS_PAGE' || m.type === 'SYF_COMMENT_REPLIES').length,
+    status: () => document.querySelector('#cs-status').textContent,
+    async more() { document.querySelector('#cs-more').click(); await settle(); },
     texts: () => [...document.querySelectorAll('.cs-text')].map((node) => node.textContent),
     async search(text = query.value) { query.value = text; document.querySelector('#cs-go').click(); await settle(); },
     changeWholeWords(value) { wholeWords.checked = value; wholeWords.dispatchEvent(new window.Event('change')); },
@@ -208,4 +212,93 @@ test('Load more keeps whole-word matching after a cached search with no results'
   assert.deepEqual(runtime.texts(), ['(AI) gain']);
   assert.deepEqual([...runtime.document.querySelectorAll('mark')].map((node) => node.textContent), ['AI']);
   assert.equal(runtime.document.querySelector('.cs-empty'), null, 'stale no-match notice is removed when more results arrive');
+});
+
+test('Stop while the last page is arriving preserves all its threads for Load more', async () => {
+  let deliver;
+  const runtime = await searchRuntime(false, {}, [new Promise((resolve) => { deliver = resolve; })]);
+  await runtime.search('garden');
+  runtime.document.querySelector('#cs-stop').click();
+  deliver({ ok: true, threads: [thread('t', 'garden')] });
+  await settle();
+  assert.match(runtime.status(), /Stopped/);
+  await runtime.more();
+  assert.match(runtime.status(), /Done/);
+  assert.deepEqual(runtime.texts(), ['garden']);
+  assert.equal(runtime.calls(), 1);
+});
+
+const deepThread = {
+  ...thread('parent', 'garden', [comment('preview', 'garden preview', true)]),
+  totalReplyCount: 3, hasMoreReplies: true,
+};
+const deepPage = { ok: true, threads: [deepThread, thread('other', 'garden again')] };
+const firstReplies = { ok: true, replies: [...deepThread.replies, comment('extra', 'garden extra', true)], nextPageToken: 'rest' };
+const lastReplies = { ok: true, replies: [comment('last', 'garden last', true)] };
+
+test('Stop inside a reply thread and change query without skipping replies or later parents', async () => {
+  let deliver;
+  const runtime = await searchRuntime(true, { commentSearchReplies: true }, [
+    deepPage, new Promise((resolve) => { deliver = resolve; }), lastReplies,
+  ]);
+  await runtime.search('preview');
+  assert.equal(runtime.calls(), 2);
+  runtime.document.querySelector('#cs-stop').click();
+  deliver(firstReplies);
+  await settle();
+  assert.match(runtime.status(), /Stopped/);
+  await runtime.search('garden');
+  assert.equal(runtime.calls(), 2);
+  await runtime.more();
+  assert.match(runtime.status(), /Done.*5 scanned/);
+  assert.deepEqual(runtime.texts(), ['garden', 'garden preview', 'garden extra', 'garden last', 'garden again']);
+  assert.deepEqual(runtime.messages.filter((m) => m.type === 'SYF_COMMENT_REPLIES').map((m) => m.pageToken), [undefined, 'rest']);
+});
+
+test('Failed first page is not cached, and a failed reply page retries in place', async () => {
+  const runtime = await searchRuntime(false, { commentSearchReplies: true }, [
+    { ok: false, error: 'Network error' }, deepPage, firstReplies, { ok: false, error: 'Rate limit' }, lastReplies,
+  ]);
+  await runtime.search('garden');
+  assert.match(runtime.status(), /Network error/);
+  await runtime.search();
+  assert.match(runtime.status(), /Rate limit.*Retry/);
+  assert.deepEqual(runtime.texts(), ['garden', 'garden preview', 'garden extra']);
+  await runtime.more();
+  assert.match(runtime.status(), /Done.*5 scanned/);
+  assert.deepEqual(runtime.texts(), ['garden', 'garden preview', 'garden extra', 'garden last', 'garden again']);
+  assert.deepEqual(runtime.messages.filter((m) => m.type === 'SYF_COMMENT_REPLIES').map((m) => m.pageToken), [undefined, 'rest', 'rest']);
+  await runtime.search('last');
+  assert.deepEqual(runtime.texts(), ['garden last']);
+  assert.equal(runtime.calls(), 5);
+});
+
+test('A dropped extension message restores search controls and lets the user retry', async () => {
+  const runtime = await searchRuntime(false, {}, [new Error('Disconnected'), { ok: true, threads: [thread('t', 'garden')] }]);
+  await runtime.search('garden');
+  assert.ok(runtime.document.querySelector('#cs-status .cs-err'));
+  assert.notEqual(runtime.document.querySelector('#cs-go').style.display, 'none');
+  await runtime.search();
+  assert.deepEqual(runtime.texts(), ['garden']);
+});
+
+test('The cap pauses inside a thread and Load more gets a fresh allowance across pages', async () => {
+  const runtime = await searchRuntime(false, { commentSearchReplies: true, commentScanCap: 1000 }, [
+    { ok: true, threads: [{ ...deepThread, totalReplyCount: 1001 }], nextPageToken: 'second' },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      ok: true,
+      replies: Array.from({ length: 100 }, (_, j) => comment(`${i}-${j}`, i === 9 && j >= 98 ? 'garden late' : 'roses', true)),
+      nextPageToken: i < 9 ? String(i + 1) : undefined,
+    })),
+    { ok: true, threads: [thread('next', 'garden next')], nextPageToken: 'third' },
+    { ok: true, threads: [thread('end', 'garden end')] },
+  ]);
+  await runtime.search('garden');
+  assert.match(runtime.status(), /Paused.*1,?000 scanned/);
+  assert.deepEqual(runtime.texts(), ['garden', 'garden preview']);
+  assert.equal(runtime.calls(), 11);
+  await runtime.more();
+  assert.match(runtime.status(), /Done.*1,?004 scanned/);
+  assert.deepEqual(runtime.texts(), ['garden', 'garden preview', 'garden late', 'garden late', 'garden next', 'garden end']);
+  assert.equal(runtime.calls(), 13);
 });

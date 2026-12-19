@@ -1,10 +1,10 @@
 // Content script for myactivity.google.com (YouTube history). Scans activity
-// items and deletes those in a time window via My Activity's internal delete RPC
+// within a time window and deletes reviewed items via My Activity's internal delete RPC
 // (Adapter B) — a same-origin authenticated fetch, no fragile UI clicks.
 //
 // Each item is wrapped in a <c-wiz data-token data-date> whose data-token is the
 // delete token; at/f.sid/bl come from the inline WIZ_global_data script.
-import type { SyfMessage } from '../common/messages';
+import type { SyfMessage, WipeResult } from '../common/messages';
 import { IS_SAFARI } from '../common/platform';
 import { mountActivityReview } from '../wipe/activity-review';
 
@@ -40,6 +40,7 @@ function parseTimeOfDay(s: string): { h: number; min: number } | null {
   const mer = (s.match(MER_RE)?.[0] || '').toUpperCase();
   const pm = mer === 'PM' || mer === '午後' || mer === '오후';
   const am = mer === 'AM' || mer === '午前' || mer === '오전';
+  if (mer && h > 12) return null;
   if (pm && h !== 12) h += 12; // 12h → 24h
   if (am && h === 12) h = 0;
   return { h, min };
@@ -57,13 +58,18 @@ function parseToMs(dateStr: string | null, timeText: string | null, nowMs: numbe
   const tod = timeText ? parseTimeOfDay(timeText) : null;
   if (!tod) return null;
   const { h, min } = tod;
-  if (dateStr && /^\d{8}$/.test(dateStr)) {
-    return new Date(+dateStr.slice(0, 4), +dateStr.slice(4, 6) - 1, +dateStr.slice(6, 8), h, min, 0, 0).getTime();
+  const date = dateStr?.match(/^(\d{4})(-?)(\d{2})\2(\d{2})$/);
+  if (date) {
+    const year = +date[1], month = +date[3] - 1, day = +date[4];
+    const stamp = new Date(year, month, day, h, min);
+    // Date normalizes e.g. June 31 to July 1. Do not review activity on the wrong day.
+    if (stamp.getFullYear() !== year || stamp.getMonth() !== month || stamp.getDate() !== day) return null;
+    return stamp.getTime();
   }
   const now = new Date(nowMs);
-  let ms = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 0, 0).getTime();
-  if (ms > nowMs + 60_000) ms -= 24 * 3600 * 1000;
-  return ms;
+  const stamp = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min);
+  if (stamp.getTime() > nowMs) stamp.setDate(stamp.getDate() - 1);
+  return stamp.getTime();
 }
 
 function tokenFor(btn: Element): { token: string | null; date: string | null } {
@@ -125,10 +131,9 @@ function collect(): ScannedItem[] {
   let node: Node | null;
   while ((node = tw.nextNode())) {
     if (node.nodeType === Node.TEXT_NODE) {
-      // Skip text inside the thumbnail <a> — that's where the video DURATION badge
-      // (also "\d+:\d+") lives, which would otherwise shadow the real timestamp.
-      const inThumb = !!(node.parentElement && node.parentElement.closest('a'));
-      if (!inThumb) {
+      // Only a timestamp outside individual activity cards can be a shared header.
+      // A missing timestamp must not inherit the previous video's time or duration.
+      if (!node.parentElement?.closest('a, [data-token]')) {
         const t = timeTextOf(node.nodeValue || '');
         if (t) lastTime = t;
       }
@@ -215,20 +220,25 @@ function rpcSucceeded(text: string): boolean {
   return text.includes(rpcRow) && !text.includes(`${rpcRow},null,null,null,[`);
 }
 
-async function deleteInWindow(startMs: number, endMs: number): Promise<number> {
-  const wiz = wizParams();
-  if (!wiz) return 0;
-  // Collect tokens up front (the DOM doesn't auto-remove deleted rows).
-  const items = inWindow(collect(), startMs, endMs).filter((i) => i.token);
-  const seen = new Set<string>();
+async function deleteReviewed(tokens: string[]): Promise<WipeResult> {
   let deleted = 0;
-  for (const it of items) {
-    if (seen.has(it.token!)) continue;
-    seen.add(it.token!);
-    if (await rpcDelete(it.token!, wiz.at, wiz.fsid, wiz.bl)) deleted++;
-    await wait(160);
+  const failure = (error: string): WipeResult => ({ ok: false, mode: 'delete', matched: [], deleted, error });
+  // This helper opens after confirmation. A rescan here could include activity
+  // that arrived after review or repeat a row deleted with the trash button.
+  if (!Array.isArray(tokens) || !tokens.length || tokens.some((t) => typeof t !== 'string' || !t.trim()) ||
+      new Set(tokens).size !== tokens.length) {
+    return failure('Missing or invalid reviewed items.');
   }
-  return deleted;
+  const wiz = wizParams();
+  if (!wiz) return failure('My Activity is unavailable.');
+  const route = location.pathname + location.search;
+  for (const token of tokens) {
+    if (deleted) await wait(160);
+    if (location.pathname + location.search !== route) return failure('The account page changed.');
+    if (!await rpcDelete(token, wiz.at, wiz.fsid, wiz.bl)) return failure('My Activity did not confirm the last deletion.');
+    deleted++;
+  }
+  return { ok: true, mode: 'delete', matched: [], deleted };
 }
 
 chrome.runtime.onMessage.addListener((msg: SyfMessage, _sender, sendResponse) => {
@@ -237,7 +247,7 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, _sender, sendResponse) =>
     return false;
   }
   if (msg?.type === 'SYF_MA_DELETE') {
-    deleteInWindow(msg.startMs, msg.endMs).then((deleted) => sendResponse({ ok: true, mode: 'delete', deleted, matched: [] }));
+    deleteReviewed(msg.tokens).then(sendResponse);
     return true;
   }
   return false;

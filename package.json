@@ -13,7 +13,7 @@
     "safari:install": "node scripts/safari-remote.mjs --install",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
-    "test:unit": "node --test scripts/test-members-only-unit.mjs scripts/test-safari-unit.mjs scripts/test-comment-matching-unit.mjs scripts/test-comment-opening-unit.mjs scripts/test-home-chip-unit.mjs",
+    "test:unit": "node --test scripts/test-members-only-unit.mjs scripts/test-safari-unit.mjs scripts/test-comment-matching-unit.mjs scripts/test-comment-opening-unit.mjs scripts/test-home-chip-unit.mjs scripts/test-feedback-unit.mjs scripts/test-activity-unit.mjs scripts/test-playlist-unit.mjs scripts/test-storage-unit.mjs",
     "setup": "node scripts/setup.mjs",
     "reload": "node scripts/build.mjs && node scripts/reload.mjs",
     "drive": "node scripts/build.mjs && node scripts/reload.mjs && node scripts/drive.mjs",

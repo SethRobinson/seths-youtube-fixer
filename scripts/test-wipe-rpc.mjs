@@ -12,8 +12,8 @@ await wait(1500);
 const id = await findExtensionId(context);
 const ext = await context.newPage();
 await ext.goto(`chrome-extension://${id}/options/options.html`);
-const send = (mode, startMs, endMs) =>
-  ext.evaluate(({ mode, startMs, endMs }) => chrome.runtime.sendMessage({ type: 'SYF_WIPE', mode, startMs, endMs }), { mode, startMs, endMs });
+const send = (mode, startMs, endMs, tokens) =>
+  ext.evaluate((msg) => chrome.runtime.sendMessage(msg), { type: 'SYF_WIPE', mode, startMs, endMs, tokens });
 
 // Watch a throwaway video with forced playback.
 const yt = await context.newPage();
@@ -50,7 +50,8 @@ if (!before.matched.length) {
 
 const now = Date.now();
 const winStart = now - 15 * 60_000;
-const del = await send('delete', winStart, now);
+const tokens = before.matched.filter((item) => item.ms >= winStart && item.ms <= now).map((item) => item.token);
+const del = await send('delete', winStart, now, tokens);
 console.log(`DELETE: ok=${del?.ok} deleted=${del?.deleted} err=${del?.error || '-'}`);
 await wait(2500);
 const after = await send('scan', winStart, now);

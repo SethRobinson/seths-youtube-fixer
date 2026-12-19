@@ -6,15 +6,15 @@ import vm from 'node:vm';
 import { build } from 'esbuild';
 import { parseHTML } from 'linkedom';
 
-async function compile(entry) {
+async function compile(entry, safari = false) {
   const result = await build({ entryPoints: [entry], bundle: true, write: false, format: 'iife',
-    define: { __SYF_SAFARI__: 'false', __SYF_DEV__: 'false' }, logLevel: 'silent' });
+    define: { __SYF_SAFARI__: String(safari), __SYF_DEV__: 'false' }, logLevel: 'silent' });
   return result.outputFiles[0].text;
 }
 const [worker, content, search, embed] = await Promise.all([
   'src/background/service-worker.ts', 'src/content/youtube.ts', 'src/comments/search.ts',
   'src/content/embed.ts',
-].map(compile));
+].map((entry) => compile(entry)));
 const html = await readFile('src/comments/search.html', 'utf8');
 const settle = () => new Promise(setImmediate);
 function deferred() {
@@ -32,11 +32,12 @@ function timers() {
     count(ms) { return [...pending.values()].filter((timer) => timer.ms === ms).length; },
   };
 }
-function backgroundRuntime(update = async () => {}, create = async () => {}) {
+function backgroundRuntime(update = async () => {}, create = async () => {}, { bundle = worker, local, fetch } = {}) {
   let listener, removed;
   const tabs = [], opens = [], updates = [];
   const event = { addListener() {} };
   const chrome = {
+    storage: { local },
     runtime: { id: 'test', getURL: (path) => `chrome-extension://test/${path}`,
       onInstalled: event, onStartup: event, onMessage: { addListener(fn) { listener = fn; } } },
     tabs: { onRemoved: { addListener(fn) { removed = fn; } }, async query() { return structuredClone(tabs); } },
@@ -46,7 +47,7 @@ function backgroundRuntime(update = async () => {}, create = async () => {}) {
     } },
     declarativeNetRequest: { async updateEnabledRulesets(options) { updates.push(options); await update(options); } },
   };
-  vm.runInNewContext(worker, { chrome, console: { log() {}, error() {} }, URL, URLSearchParams });
+  vm.runInNewContext(bundle, { chrome, console: { log() {}, error() {} }, URL, URLSearchParams, fetch, ...timers() });
   return { tabs, opens, updates, close() { tabs.length = 0; removed(); },
     send(message, url = 'https://www.youtube.com/watch?v=abcdefghijk') {
       return new Promise((resolve) => {
@@ -60,6 +61,51 @@ function backgroundRuntime(update = async () => {}, create = async () => {}) {
 const openMessage = { type: 'SYF_OPEN_COMMENT_SEARCH', videoId: 'abcdefghijk' };
 const frameMessage = { type: 'SYF_PREPARE_COMMENT_FRAME' };
 const searchUrl = 'chrome-extension://test/comments/search.html?v=abcdefghijk';
+
+const pageRequests = [
+  { type: 'SYF_COMMENTS_PAGE', videoId: 'abcdefghijk' },
+  { type: 'SYF_COMMENT_REPLIES', parentId: 'parent' },
+];
+const getSettings = async () => ({ 'syf.settings': { apiKey: 'fixture-key' } });
+
+test('Unreadable comment and reply pages report an error instead of silently ending a scan', async () => {
+  const pages = [];
+  const runtime = backgroundRuntime(undefined, undefined, {
+    local: { get: getSettings },
+    async fetch() { return { ok: true, async json() { return JSON.parse(pages.shift()); } }; },
+  });
+  for (const message of pageRequests) {
+    pages.push('truncated', '{}', '{"items":[]}');
+    for (let i = 0; i < 2; i++) {
+      const result = await runtime.send(message, searchUrl);
+      assert.equal(result.ok, false);
+      assert.match(result.error, /unreadable/i);
+    }
+    assert.equal((await runtime.send(message, searchUrl)).ok, true, 'an empty page is valid');
+  }
+  assert.equal((await runtime.send({ type: 'SYF_GET_QUOTA' }, searchUrl)).used, 6);
+});
+
+test('Safari waits for quota writes before returning pages and tolerates a failed estimate write', async () => {
+  let write;
+  const recorded = [];
+  const runtime = backgroundRuntime(undefined, undefined, {
+    bundle: await compile('src/background/service-worker.ts', true),
+    local: { get: getSettings, async set(values) { recorded.push(values['syf.quota'].used); await write.promise; } },
+    async fetch() { return { ok: true, async json() { return { items: [] }; } }; },
+  });
+  for (const [i, message] of pageRequests.entries()) {
+    write = deferred();
+    let returned = false;
+    const page = runtime.send(message, searchUrl).then((result) => { returned = true; return result; });
+    await settle();
+    assert.equal(recorded[i], i + 1);
+    assert.equal(returned, false, 'the message must keep the worker alive through the storage write');
+    if (i === 0) write.resolve();
+    else write.reject(new Error('storage unavailable'));
+    assert.equal((await page).ok, true);
+  }
+});
 
 test('embedded scrolling skips hidden duplicates of the highlighted comment', () => {
   const { document } = parseHTML('<html><body><div id="comments"><ytd-comment-view-model linked id="hidden-copy"></ytd-comment-view-model><ytd-comment-view-model linked id="visible-copy"></ytd-comment-view-model></div></body></html>');

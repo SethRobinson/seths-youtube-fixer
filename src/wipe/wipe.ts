@@ -1,6 +1,6 @@
 // Standalone Forget recent page (opened in its own tab). Talks to the service
 // worker (SYF_WIPE), which drives My Activity in a background tab.
-import type { SyfMessage } from '../common/messages';
+import type { SyfMessage, WipeItem } from '../common/messages';
 
 const root = document.getElementById('root') as HTMLDivElement;
 const PRESETS = [15, 30, 60, 120];
@@ -11,13 +11,6 @@ const esc = (s: unknown) =>
 let deleteBusy = false;
 const TRASH_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>';
-
-interface ReviewItem {
-  title: string;
-  timeText: string;
-  ms: number;
-  token?: string;
-}
 
 const normalizeAuthUser = (v: unknown) => {
   const s = String(v ?? '').trim();
@@ -49,7 +42,7 @@ function withBack(html: string): void {
 
 function renderPick(): void {
   root.innerHTML = `
-    <p class="note">Forgets <b>all</b> ${activityLink()} (watches &amp; searches) in the chosen window from your Google account via My Activity. This affects your account — not just this browser — and <b>can’t be undone</b>.</p>
+    <p class="note">Review the watches and searches loaded from ${activityLink()} for the chosen time window. Deleting the listed items affects your Google account and <b>can’t be undone</b>.</p>
     <div class="presets">
       ${PRESETS.map((m) => `<button class="btn preset" data-min="${m}">Last ${m} min</button>`).join('')}
       <span class="custom"><input id="cmin" type="number" min="1" max="1440" placeholder="custom" /> min
@@ -61,7 +54,7 @@ function renderPick(): void {
   const cmin = root.querySelector('#cmin') as HTMLInputElement;
   const go = () => {
     const v = Number(cmin.value);
-    if (v > 0) void scan(v);
+    if (cmin.reportValidity() && v > 0) void scan(v);
   };
   root.querySelector('#customGo')!.addEventListener('click', go);
   cmin.addEventListener('keydown', (e) => {
@@ -76,7 +69,15 @@ function contextInvalidatedMessage(): string {
   return 'The extension was reloaded while this page was open. Close this tab and open Forget recent again from YouTube.';
 }
 
+function unconfirmedDelete(reason?: string): void {
+  withBack(`<div class="error">${esc(reason || 'Couldn’t confirm the deletion.')} Check My Activity and scan again before continuing.</div>`);
+}
+
 async function scan(minutes: number): Promise<void> {
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+    withBack('<div class="error">Choose a whole number of minutes from 1 to 1440.</div>');
+    return;
+  }
   root.innerHTML = `<div class="loading">Scanning ${activityLink()} for the last ${minutes} min… (opens My Activity in a background tab — this can take ~10s)</div>`;
   const endMs = Date.now();
   const startMs = endMs - minutes * 60_000;
@@ -100,7 +101,7 @@ function renderReview(startMs: number, endMs: number, res: any): void {
     withBack(`<div class="error">Scan failed: ${esc(res?.error || 'unknown')}.<br/>Make sure you’re signed into Google in this browser.</div>`);
     return;
   }
-  const matched: any[] = res.matched || [];
+  const matched: WipeItem[] = res.matched || [];
   if (!matched.length) {
     withBack(`<div class="loading">No ${activityLink()} found between <b>${fmtTime(startMs)}</b> and <b>${fmtTime(endMs)}</b>.</div>`);
     return;
@@ -108,7 +109,7 @@ function renderReview(startMs: number, endMs: number, res: any): void {
   renderReviewList(startMs, endMs, matched);
 }
 
-function renderReviewList(startMs: number, endMs: number, matched: ReviewItem[], statusHtml = ''): void {
+function renderReviewList(startMs: number, endMs: number, matched: WipeItem[], statusHtml = ''): void {
   deleteBusy = false;
   root.innerHTML = `
     <p class="note">About to delete <b>${matched.length}</b> item(s) from ${activityLink()}, <b>${fmtTime(startMs)}</b> to <b>${fmtTime(endMs)}</b>. <b>This can’t be undone.</b></p>
@@ -127,7 +128,7 @@ function renderReviewList(startMs: number, endMs: number, matched: ReviewItem[],
       <button class="btn delete" id="del">Delete ${matched.length} item(s)</button>
     </div>`;
   root.querySelector('#cancel')!.addEventListener('click', renderPick);
-  root.querySelector('#del')!.addEventListener('click', () => void doDelete(startMs, endMs, matched.length));
+  root.querySelector('#del')!.addEventListener('click', () => void doDelete(startMs, endMs, matched));
   root.querySelectorAll('.item-delete').forEach((b) =>
     b.addEventListener('click', (e) => {
       e.preventDefault();
@@ -137,30 +138,35 @@ function renderReviewList(startMs: number, endMs: number, matched: ReviewItem[],
   );
 }
 
-async function doDelete(startMs: number, endMs: number, count: number): Promise<void> {
+async function doDelete(startMs: number, endMs: number, matched: WipeItem[]): Promise<void> {
+  if (deleteBusy) return;
+  deleteBusy = true;
+  const tokens = matched.map((item) => item.token ?? '');
+  const count = tokens.length;
   root.innerHTML = `<div class="loading">Deleting ${count} item(s) via My Activity…</div>`;
   let res: any;
   try {
     res = await chrome.runtime.sendMessage({
       type: 'SYF_WIPE',
       mode: 'delete',
+      tokens,
       startMs,
       endMs,
       authUser: AUTH_USER,
       pageId: PAGE_ID,
     } as SyfMessage);
   } catch {
-    withBack(`<div class="error">${contextInvalidatedMessage()}</div>`);
+    unconfirmedDelete();
     return;
   }
-  if (res?.ok) {
-    withBack(`<div class="done">✓ Deleted ${res.deleted ?? 0} item(s) from ${activityLink()}, ${fmtTime(startMs)} to ${fmtTime(endMs)}.</div>`);
+  if (res?.ok && res.deleted === count) {
+    withBack(`<div class="done">✓ Deleted ${count} item(s) from ${activityLink()}, ${fmtTime(startMs)} to ${fmtTime(endMs)}.</div>`);
   } else {
-    withBack(`<div class="error">Delete failed: ${esc(res?.error || 'unknown')}.</div>`);
+    unconfirmedDelete(`Confirmed ${res?.deleted ?? 0} of ${count} deletions. ${res?.error ?? ''}`.trim());
   }
 }
 
-async function doDeleteOne(startMs: number, endMs: number, matched: ReviewItem[], index: number): Promise<void> {
+async function doDeleteOne(startMs: number, endMs: number, matched: WipeItem[], index: number): Promise<void> {
   if (deleteBusy) return;
   const item = matched[index];
   const token = String(item?.token || '').trim();
@@ -187,7 +193,7 @@ async function doDeleteOne(startMs: number, endMs: number, matched: ReviewItem[]
       pageId: PAGE_ID,
     } as SyfMessage);
   } catch {
-    renderReviewList(startMs, endMs, matched, `<div class="status error">${contextInvalidatedMessage()}</div>`);
+    unconfirmedDelete();
     return;
   }
 
@@ -199,7 +205,8 @@ async function doDeleteOne(startMs: number, endMs: number, matched: ReviewItem[]
     }
     renderReviewList(startMs, endMs, remaining, `<div class="status done">Deleted 1 item. ${remaining.length} item(s) remain.</div>`);
   } else {
-    renderReviewList(startMs, endMs, matched, `<div class="status error">Delete failed: ${esc(res?.error || 'unknown')}.</div>`);
+    // An ambiguous response must not leave the same row queued for bulk deletion.
+    unconfirmedDelete(res?.error ? `${res.error}.` : undefined);
   }
 }
 
