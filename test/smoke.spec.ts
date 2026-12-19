@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import type { SyfSettings } from '../src/common/messages';
 
 test('extension loads and registers a service worker', async ({ extensionId }) => {
   // Chrome extension IDs are 32 chars in the range a-p.
@@ -7,21 +8,29 @@ test('extension loads and registers a service worker', async ({ extensionId }) =
 
 test('options page saves and reloads the API key', async ({ context, extensionId }) => {
   const page = await context.newPage();
-  await page.goto(`chrome-extension://${extensionId}/options/options.html`);
-  // The dev profile is shared with real use — snapshot the user's key and restore it
-  // afterward so the suite never clobbers a real API key with the test value.
-  const original = await page.locator('#apiKey').inputValue();
+  await page.goto(`chrome-extension://${extensionId}/options/options.html#comments`);
+  const key = page.locator('#apiKey');
+  // Leave an existing key alone. The offline tests exercise writes on fixtures.
+  const hasKey = await page.evaluate(async () =>
+    !!((await chrome.storage.local.get('syf.settings'))['syf.settings'] as SyfSettings | undefined)?.apiKey);
+  if (hasKey) {
+    await expect(key).toHaveAttribute('type', 'password');
+    await page.close();
+    return;
+  }
   try {
     await page.fill('#apiKey', 'AIzaTEST_dummy_key_123');
-    await page.click('#save');
-    await expect(page.locator('#savedMsg')).toHaveText('Saved');
+    await key.blur();
+    await expect(page.locator('#savedMsg.show')).toContainText('Saved');
 
     // Reload and confirm persistence.
     await page.reload();
     await expect(page.locator('#apiKey')).toHaveValue('AIzaTEST_dummy_key_123');
   } finally {
-    await page.fill('#apiKey', original);
-    await page.click('#save');
+    await key.fill('');
+    await key.blur();
+    await page.waitForFunction(async () =>
+      !((await chrome.storage.local.get('syf.settings'))['syf.settings'] as SyfSettings | undefined)?.apiKey);
     await page.close();
   }
 });

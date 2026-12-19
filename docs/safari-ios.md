@@ -1,6 +1,6 @@
 # Safari on iPhone and iPad
 
-Development version **0.1.4** shares TypeScript with Chromium and includes an iOS
+Version **1.00** (package **1.0.0**) shares TypeScript with Chromium and includes an iOS
 Safari Web Extension wrapper. Personal use is the initial target. Enable website
 access in Safari; this extension cannot modify the native YouTube app.
 
@@ -115,6 +115,17 @@ After installing, enable **Settings → Apps → Safari → Extensions → Seth�
 Fixer**, then grant access on YouTube. Allow My Activity for Forget recent, and
 Google APIs for comment search. Sign in within Safari. The containing app includes
 these instructions. Chrome's settings/session are not transferred.
+
+## Build 9 verification — 2026-12-19
+
+The iPhone 17 Pro and 13-inch M4 iPad Pro both reported **1.0.0 (9)** after
+installation. WebKit reported zero errors. The signed app and extension passed
+deep signature checks. The embedded JavaScript, stylesheet, manifest and tabbed
+settings matched the local Safari bundle by SHA-256.
+
+Settings groups controls under **Feed**, **Comments**, **Action log** and **Data**.
+The playlist panel uses a list icon with an up arrow beside Shuffle. Chrome
+and offline tests covered these changes. Live checks in Safari remain pending.
 
 ## Build 8 verification — 2026-12-19
 

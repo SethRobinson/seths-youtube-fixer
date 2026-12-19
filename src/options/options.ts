@@ -122,6 +122,8 @@ function renderMemberExceptions(s: SyfSettings): void {
     row.append(link, remove);
     memberExceptionsList.append(row);
   }
+  const count = memberExceptionsList.childElementCount;
+  $('exceptionCount').textContent = count ? ' (' + count + ')' : '';
 }
 
 memberExceptionForm.addEventListener('submit', async (event) => {
@@ -153,12 +155,12 @@ memberExceptionForm.addEventListener('submit', async (event) => {
   }
 });
 
-// Reveal/hide the API key (masked by default so it isn't shoulder-surfed).
-toggleKey.addEventListener('click', () => {
-  const revealing = apiKey.type === 'password';
+function revealKey(revealing: boolean): void {
   apiKey.type = revealing ? 'text' : 'password';
   toggleKey.textContent = revealing ? 'Hide' : 'Show';
-});
+  toggleKey.setAttribute('aria-pressed', String(revealing));
+}
+toggleKey.addEventListener('click', () => revealKey(apiKey.type === 'password'));
 
 // Settings auto-save the moment each field is committed (checkboxes on toggle; number/text
 // fields on blur or Enter — the native `change` event), so there's no Save button to miss.
@@ -458,6 +460,52 @@ async function renderQuota(): Promise<void> {
   }
 }
 
+function initTabs(): void {
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const fromHash = () => tabs.find(tab => tab.id === 'tab-' + globalThis.location?.hash?.slice(1)) ?? tabs[0];
+  function select(active: HTMLButtonElement, user = false): void {
+    for (const tab of tabs) {
+      const selected = tab === active;
+      tab.tabIndex = selected ? 0 : -1;
+      tab.setAttribute('aria-selected', String(selected));
+      $(tab.getAttribute('aria-controls')!).hidden = !selected;
+    }
+    if (active.id !== 'tab-comments') revealKey(false);
+    if (active.id !== 'tab-feed') {
+      confirmPlaylists.hidden = true;
+      clearPlaylists.hidden = false;
+    }
+    if (user) {
+      // Allow reloading a standalone settings page without filling the watch
+      // tab's Back history with iframe navigations.
+      globalThis.history?.replaceState(null, '', '#' + active.id.slice(4));
+      active.focus({ preventScroll: true });
+    }
+    globalThis.scrollTo?.(0, 0);
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab, true));
+    tab.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      let next: number;
+      switch (e.key) {
+        case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+        case 'ArrowRight': next = (index + 1) % tabs.length; break;
+        case 'Home': next = 0; break;
+        case 'End': next = tabs.length - 1; break;
+        default: return;
+      }
+      e.preventDefault();
+      select(tabs[next], true);
+    });
+  });
+  globalThis.addEventListener?.('hashchange', () => select(fromHash()));
+  select(fromHash());
+}
+
+const manifest = chrome.runtime.getManifest?.();
+if (manifest) $('version').textContent = 'v' + (manifest.version_name || manifest.version);
+initTabs();
 void initSettings();
 void renderLog();
 void renderCacheSize();

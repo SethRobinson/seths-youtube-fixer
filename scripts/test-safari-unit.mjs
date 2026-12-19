@@ -213,7 +213,8 @@ async function watchToolbar({ safari = true, mobile = true, reduced = false } = 
   const window = { addEventListener: (name, fn) => { listeners[name] = fn; }, postMessage() {}, matchMedia, ResizeObserver };
   const chrome = {
     storage: { local: { get: async () => ({}) }, onChanged: { addListener() {} } },
-    runtime: { id: 'test', onMessage: { addListener() {} }, getURL: (path) => `safari-web-extension://test/${path}`,
+    runtime: { id: 'test', onMessage: { addListener() {} },
+      getURL: (path) => `${safari ? 'safari-web' : 'chrome'}-extension://test/${path}`,
       async sendMessage(message) {
         sent.push(message);
         if (message.type === 'SYF_LOG_ACTION') { active = true; return { ok: true, id: 'logged' }; }
@@ -244,6 +245,25 @@ async function watchToolbar({ safari = true, mobile = true, reduced = false } = 
   await settle(() => buttonState() === 'ready');
   return { document, window, requests, sent, listeners, buttonState, settle, observers };
 }
+
+for (const safari of [true, false]) test(`${safari ? 'Safari' : 'Chromium'} opens Comments settings when the API key is missing`, async () => {
+  const { document, sent } = await watchToolbar({ safari, mobile: safari });
+  document.querySelector('[data-action="find-comments"]').click();
+  await new Promise(setImmediate);
+  assert.equal(sent.some(m => m.type === 'SYF_OPEN_COMMENT_SEARCH'), false);
+  const options = sent.filter(m => m.type === 'SYF_OPEN_OPTIONS');
+  if (safari) {
+    assert.equal(document.querySelector('iframe'), null);
+    assert.deepEqual(structuredClone(options), [{ type: 'SYF_OPEN_OPTIONS', section: 'comments' }]);
+    const runtime = backgroundRuntime();
+    await runtime.send(options[0]);
+    assert.equal(runtime.tabs[0].url, 'safari-web-extension://test/options/options.html#comments');
+  } else {
+    assert.deepEqual(options, []);
+    assert.equal(document.querySelector('#syf-settings iframe').getAttribute('src'),
+      'chrome-extension://test/options/options.html#comments');
+  }
+});
 
 test('phone toolbar opens settings in a tab and submits/undoes only through isolated code', async () => {
   const { document, window, requests, sent, listeners, buttonState, settle } = await watchToolbar();

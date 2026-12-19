@@ -755,7 +755,7 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
       return true;
 
     case 'SYF_OPEN_OPTIONS':
-      chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html') })
+      chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html') + (msg.section === 'comments' ? '#comments' : '') })
         .then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: String(e) }));
       return true;
 

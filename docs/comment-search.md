@@ -8,6 +8,11 @@ The short syntax reminder below the controls remains visible.
 
 ## Opening the search window
 
+Without an API key, **Find in comments** opens the **Comments** settings tab
+directly via `#comments`. The API key instructions expand below the field.
+Switching tabs hides a revealed key again. The scan cap and estimated daily
+usage are in the same tab.
+
 The watch-page button shows **Opening…** while awaiting the background response
 and ignores repeat clicks until that response or a ten-second timeout. Failures
 are shown in a toast and logged with `[SYF] comment search open failed`. An

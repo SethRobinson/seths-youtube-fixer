@@ -176,6 +176,7 @@ if (process.argv.includes('--data-only')) {
     });
     await page.waitForFunction(() => document.getElementById('syf-test-other').getBoundingClientRect().height === 0);
 
+    await options.locator('.member-exceptions summary').click();
     const addInput = () => options.locator('#memberExceptionInput');
     const list = () => options.locator('#memberExceptionsList li');
     const status = () => options.locator('#memberExceptionStatus');
@@ -219,6 +220,7 @@ if (process.argv.includes('--data-only')) {
 
     // Confirm that an exception survives both settings and YouTube page reloads.
     await options.reload();
+    await options.locator('.member-exceptions summary').click();
     await list().first().waitFor();
     extraPage = await context.newPage();
     await extraPage.goto(CHANNEL, { waitUntil: 'domcontentloaded' });
@@ -237,6 +239,7 @@ if (process.argv.includes('--data-only')) {
     // should update immediately via storage.onChanged.
     extraPage = await context.newPage();
     await extraPage.goto(`chrome-extension://${extensionId}/options/options.html`);
+    await extraPage.locator('.member-exceptions summary').click();
     await extraPage.locator('#memberExceptionsList button').first().click();
     await options.waitForFunction(() => document.querySelectorAll('#memberExceptionsList li').length === 0);
     await page.waitForFunction(() => document.getElementById('syf-test-legacyallowed').getBoundingClientRect().height === 0);

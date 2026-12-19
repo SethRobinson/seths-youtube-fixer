@@ -1127,9 +1127,9 @@ function openWipePresets(): void {
   document.body.appendChild(overlay);
 }
 
-function openSettingsDialog(): void {
+function openSettingsDialog(section?: 'comments'): void {
   if (IS_SAFARI || isMobileYouTube()) {
-    void chrome.runtime.sendMessage({ type: 'SYF_OPEN_OPTIONS' } as SyfMessage).catch(() => notifyIfContextLost());
+    void chrome.runtime.sendMessage({ type: 'SYF_OPEN_OPTIONS', section } satisfies SyfMessage).catch(() => notifyIfContextLost());
     return;
   }
   document.getElementById('syf-settings')?.remove();
@@ -1141,8 +1141,8 @@ function openSettingsDialog(): void {
   });
   const panel = document.createElement('div');
   panel.className = 'syf-modal-panel syf-settings-panel';
-  panel.innerHTML = `<div class="syf-modal-head"><strong>Seth’s YouTube Fixer — settings &amp; log</strong><button class="syf-modal-close" title="Close">✕</button></div>
-    <iframe class="syf-settings-iframe" src="${chrome.runtime.getURL('options/options.html')}"></iframe>`;
+  panel.innerHTML = `<div class="syf-modal-head"><strong>Settings</strong><button class="syf-modal-close" title="Close">✕</button></div>
+    <iframe class="syf-settings-iframe" title="Seth’s YouTube Fixer settings" src="${chrome.runtime.getURL('options/options.html')}${section ? '#comments' : ''}"></iframe>`;
   panel.querySelector('.syf-modal-close')!.addEventListener('click', () => overlay.remove());
   overlay.appendChild(panel);
   document.body.appendChild(overlay);
@@ -1154,7 +1154,7 @@ async function openCommentSearchFromBar(): Promise<void> {
     if (notifyIfContextLost()) return;
     if (!settings.apiKey?.trim()) {
       showToast('A YouTube Data API key is needed to search comments — opening settings…');
-      openSettingsDialog();
+      openSettingsDialog('comments');
       return;
     }
     const videoId = getVideoId();

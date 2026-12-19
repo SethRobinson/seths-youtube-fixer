@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/icon128.png" width="96" height="96" alt="Seth's YouTube Fixer icon" />
   <h1>Seth's YouTube Fixer</h1>
-  <p><b>Take back control of YouTube.</b> Tell it what you don't want, remember your Home topic, forget what you just watched, and search every comment on a video.</p>
+  <p><b>Take back control of YouTube.</b> Tune your recommendations, resume a playlist or play it in reverse, forget recent activity and search comments.</p>
 </div>
 
 <!-- Local previews play this copy. GitHub replaces the standalone attachment below with its own player. -->
@@ -13,16 +13,14 @@
 
 <div hidden>
 
-https://github.com/user-attachments/assets/9156cc08-05e1-445f-888d-88949f6a974f
+https://github.com/user-attachments/assets/7ddd8e54-064c-4df8-8315-2994c1223ea1
 
 </div>
 
-A free Chrome and Brave extension. No accounts, no tracking, no servers. Everything happens in your own browser.
+**Version 1.00** is a free extension for Chrome and Brave on PC. No separate account or tracking.
 
-An **iPhone and iPad Safari development build** now shares this codebase. It runs on YouTube
-in Safari, with mobile controls, tab-based comment search, and a foreground
-My Activity review. The [Safari build and testing guide](docs/safari-ios.md)
-covers installation and which features have been verified.
+You can also use it in **Safari on iPhone and iPad**. It isn’t in the App Store.
+You’ll need to [build and install it yourself with Xcode](docs/safari-ios.md).
 
 ---
 
@@ -69,6 +67,17 @@ is remembered. Re-searching recently cached comments uses no extra API quota.
   <img src="docs/images/feature-search-tips.png" width="600" alt="Search tips explaining required words, quoted phrases, exclusions, and whole-word matching" />
 </p>
 
+### Settings
+
+Open **ℹ Info** under a video or choose **Settings** from the extension icon. Changes save automatically.
+
+| Tab | What you can do |
+| --- | --- |
+| Feed | Filter recommendations and remember your Home topic and playlist position. |
+| Comments | Add your API key, adjust the search limit and check estimated usage. |
+| Action log | Review, undo or redo recommendation feedback. |
+| Data | Adjust the feedback cache or reset the extension’s local data. |
+
 ### Hide Shorts
 
 A single toggle hides Shorts shelves, cards, and the sidebar link across YouTube.
@@ -79,7 +88,7 @@ A single toggle hides playlist and Mix recommendations on Home and in the Watch 
 
 ### Hide members-only videos
 
-An optional toggle in **Settings → Feed** hides video cards marked **Members only** on Home, Search, Subscriptions, channel pages, and in the Watch page sidebar. It starts off and applies immediately, including newly loaded cards. To keep a channel visible, enter its **@handle or channel URL** in the exception list below the toggle and click **Add channel**. Use **Remove** to filter that channel again. This only changes what your browser displays.
+An optional toggle in **Settings → Feed** hides video cards marked **Members only** on Home, Search, Subscriptions, channel pages, and in the Watch page sidebar. It starts off and applies immediately, including newly loaded cards. To keep a channel visible, expand **Channel exceptions**, enter its **@handle or channel URL** and click **Add channel**. Use **Remove** to filter that channel again. This only changes what your browser displays.
 
 ### Remember Home topic chip
 
@@ -133,7 +142,7 @@ Open any YouTube video and you'll see the new bar under the player.
 "Find in comments" needs a free **YouTube Data API key**. It's the only feature that does; everything else works with no setup. The key is your own, used only from your browser, on your own daily quota.
 
 1. Click the extension's **Info** button (or open the toolbar icon and choose **Settings**).
-2. Follow the step-by-step instructions there to create a free key. It takes about 3 minutes in the Google Cloud Console.
+2. Choose **Comments** and expand **How to get a free API key**. It takes about 3 minutes in the Google Cloud Console.
 3. Paste the key in. Settings save automatically. The key stays in your browser and is hidden by default. Click **Show** to check it.
 
 Settings also show an **estimate of how much of your daily Google YouTube API quota you've used today**, and the search window keeps a running tally, so you can see how much headroom you have. You can set how many comments each search loads (default 50,000) there too.
@@ -146,7 +155,7 @@ Settings also show an **estimate of how much of your daily Google YouTube API qu
 - The extension stores feedback actions, video and channel IDs and titles, playlist positions and playback directions, account identifiers, your remembered Home topic chip and your API key locally. The short-lived comment cache stays in memory.
 - It **never** stores your Google password, cookies, or session tokens.
 - The extension contacts **YouTube** for site features, **Google My Activity** for Forget recent, and the **YouTube Data API** for comment search with your key.
-- **Reset data for this extension** (in Settings) erases all of the above at any time.
+- **Settings → Data → Reset data for this extension** erases the local data at any time.
 
 See [PRIVACY.md](PRIVACY.md) for the full policy.
 

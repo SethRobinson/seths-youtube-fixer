@@ -13,7 +13,7 @@ await reloadExtension(context);
 await wait(2000);
 
 const id = await findExtensionId(context);
-const optionsUrl = `chrome-extension://${id}/options/options.html`;
+const optionsUrl = `chrome-extension://${id}/options/options.html#comments`;
 
 async function readKey() {
   const p = await context.newPage();
@@ -26,8 +26,8 @@ async function setKey(v) {
   const p = await context.newPage();
   await p.goto(optionsUrl, { waitUntil: 'domcontentloaded' });
   await p.fill('#apiKey', v);
-  await p.click('#save');
-  await wait(700);
+  await p.locator('#apiKey').blur();
+  await p.waitForSelector('#savedMsg.show:not(.error)');
   await p.close();
 }
 

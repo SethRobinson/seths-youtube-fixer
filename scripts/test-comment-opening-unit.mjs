@@ -68,6 +68,109 @@ const pageRequests = [
 ];
 const getSettings = async () => ({ 'syf.settings': { apiKey: 'fixture-key' } });
 
+const optionsCode = await compile('src/options/options.ts');
+const optionsHtml = await readFile('src/options/options.html', 'utf8');
+async function settingsPage(hash = '') {
+  const { document, Event, window } = parseHTML(optionsHtml);
+  const location = new URL('chrome-extension://test/options/options.html' + hash);
+  const history = { replaceState(state, title, url) { location.href = new URL(url, location).href; } };
+  const clock = timers(), writes = [];
+  const chrome = {
+    storage: { local: { get: getSettings, async getBytesInUse() { return 0; } }, onChanged: { addListener() {} } },
+    runtime: { async sendMessage(message) {
+      if (message.type === 'SYF_GET_LOG') return { ok: true, log: [] };
+      if (message.type === 'SYF_GET_QUOTA') return { ok: false };
+      writes.push(structuredClone(message));
+      return { ok: true };
+    } },
+  };
+  const tabs = [...document.querySelectorAll('[role="tablist"] button[role="tab"]')];
+  let focused;
+  for (const tab of tabs) tab.focus = () => { focused = tab.id; };
+  vm.runInNewContext(optionsCode, { document, chrome, location, history, URL, URLSearchParams,
+    addEventListener: window.addEventListener.bind(window), ...clock });
+  await settle();
+  assert.deepEqual(writes, [], 'loading settings must not modify them');
+  function selected(id) {
+    for (const tab of tabs) {
+      const active = tab.id === 'tab-' + id;
+      assert.equal(tab.getAttribute('aria-selected'), String(active));
+      assert.equal(tab.getAttribute('tabindex'), active ? '0' : '-1');
+      const panel = document.getElementById(tab.getAttribute('aria-controls'));
+      assert.equal(panel.getAttribute('role'), 'tabpanel');
+      assert.equal(panel.getAttribute('aria-labelledby'), tab.id);
+      assert.equal(panel.hidden, !active);
+    }
+  }
+  function press(key, expected) {
+    const event = Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), { key });
+    tabs.find(tab => tab.getAttribute('aria-selected') === 'true').dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(focused, 'tab-' + expected);
+    assert.equal(location.hash, '#' + expected);
+    selected(expected);
+  }
+  return { document, Event, tabs, selected, press, writes, clock, navigate(hash) {
+    location.hash = hash;
+    window.dispatchEvent(new Event('hashchange'));
+  } };
+}
+
+test('settings opens each linked panel, defaults to Feed and supports keyboard navigation', async () => {
+  const { tabs, selected, press, writes, navigate } = await settingsPage();
+  assert.deepEqual(tabs.map(tab => tab.id), ['tab-feed', 'tab-comments', 'tab-log', 'tab-data']);
+  assert.deepEqual(tabs.map(tab => tab.textContent.trim()), ['Feed', 'Comments', 'Action log', 'Data']);
+  selected('feed');
+  press('ArrowLeft', 'data');
+  press('ArrowRight', 'feed');
+  press('End', 'data');
+  press('Home', 'feed');
+  press('ArrowRight', 'comments');
+  press('ArrowRight', 'log');
+  navigate('#data');
+  selected('data');
+  navigate('#unknown');
+  selected('feed');
+  assert.deepEqual(writes, []);
+  for (const id of ['feed', 'comments', 'log', 'data']) {
+    const page = await settingsPage('#' + id);
+    page.selected(id);
+    const panel = page.document.querySelector('[role="tabpanel"]:not([hidden])');
+    assert.ok(panel.querySelector({ feed: '#rememberPlaylists', comments: '#apiKey', log: '#log', data: '#reset' }[id]));
+  }
+});
+
+test('switching settings tabs preserves autosave and hides a revealed API key', async () => {
+  const { document, Event, selected, writes, clock } = await settingsPage();
+  const shorts = document.getElementById('hideShorts');
+  shorts.checked = true;
+  shorts.dispatchEvent(new Event('change'));
+  document.getElementById('tab-comments').click();
+  selected('comments');
+  const input = document.getElementById('apiKey');
+  const toggle = document.getElementById('toggleKey');
+  assert.equal(input.type, 'password');
+  assert.equal(input.value, 'fixture-key');
+  toggle.click();
+  assert.equal(input.type, 'text');
+  input.value = 'edited-fixture';
+  input.dispatchEvent(new Event('input'));
+  document.getElementById('tab-data').click();
+  selected('data');
+  assert.equal(input.type, 'password');
+  assert.equal(toggle.textContent, 'Show');
+  clock.run(800); // the pending paste must still be committed while the panel is hidden
+  await settle();
+  document.getElementById('tab-comments').click();
+  assert.equal(input.type, 'password');
+  assert.equal(input.value, 'edited-fixture');
+  assert.equal(shorts.checked, true);
+  assert.deepEqual(writes, [
+    { type: 'SYF_PATCH_SETTINGS', patch: { hideShorts: true } },
+    { type: 'SYF_PATCH_SETTINGS', patch: { apiKey: 'edited-fixture' } },
+  ]);
+});
+
 test('Unreadable comment and reply pages report an error instead of silently ending a scan', async () => {
   const pages = [];
   const runtime = backgroundRuntime(undefined, undefined, {

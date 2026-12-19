@@ -9,7 +9,7 @@ memberships or submit recommendation feedback. Opening a video directly still wo
 
 ## Channel exceptions
 
-Under the toggle, **Always show members-only videos from these channels** accepts
+Open **Feed → Channel exceptions**. The field accepts
 an `@handle`, a YouTube channel URL, or a canonical `UC…` channel ID. Click **Add
 channel** (or press Enter) to save it; **Remove** immediately filters that channel
 again. Exceptions can be edited while the filter is off without enabling it.

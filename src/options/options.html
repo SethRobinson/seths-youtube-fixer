@@ -11,13 +11,13 @@
         font: 14px 'Roboto', Arial, sans-serif;
         max-width: 680px;
         margin: 0 auto;
-        padding: 24px 18px 60px;
+        padding: 20px 18px 28px;
         color: #0f0f0f;
         background: #f1f3f6;
         line-height: 1.5;
       }
       h1 { font-size: 22px; margin: 0 0 4px; }
-      .auto-note { color: #5f6368; font-size: 13px; margin: 0 0 18px; }
+      .auto-note { color: #5f6368; font-size: 13px; margin: 0; }
       .card {
         background: #fff;
         border: 1px solid #e3e6ec;
@@ -47,9 +47,44 @@
       .help { background: #eef3ff; border: 1px solid #d6e0ff; border-radius: 10px; padding: 12px 16px; margin-top: 10px; font-size: 13px; }
       .help ol { margin: 6px 0 0; padding-left: 20px; }
       .help li { margin: 4px 0; }
-      .check { display: flex; align-items: flex-start; gap: 9px; }
-      .check input { margin-top: 3px; }
-      .check label { margin: 0; }
+      header { display: flex; gap: 12px; align-items: center; }
+      header img { border-radius: 10px; }
+      #version { margin-left: auto; color: #646870; font-size: 13px; }
+      [role="tablist"] {
+        display: flex; position: sticky; top: 0; z-index: 2;
+        margin: 10px 0 16px; background: inherit; border-bottom: 1px solid #d4d9e2;
+      }
+      [role="tab"] {
+        flex: 1 0 auto; min-height: 46px; padding: 0 6px; border-radius: 0;
+        background: transparent; color: #545863; font-size: 14px;
+      }
+      [role="tab"]:hover { background: #80808014; }
+      [role="tab"][aria-selected="true"] { color: var(--accent); box-shadow: inset 0 -3px currentColor; }
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      [role="tab"]:focus-visible { outline-offset: -3px; }
+      html { scroll-padding-top: 58px; }
+      [hidden] { display: none !important; }
+      summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+      .member-exceptions summary { font-size: 13px; padding: 6px 0; }
+      .check { display: flex; flex-direction: row-reverse; align-items: center; gap: 16px; }
+      .check + .check { border-top: 1px solid #8883; }
+      .check label { margin: 0; padding: 12px 0; flex: 1; cursor: pointer; }
+      .check small { margin-top: 2px; font-weight: 400; font-size: 13px; }
+      .check input {
+        appearance: none; flex: none; width: 38px; height: 22px; margin: 0;
+        background: #777d86; border-radius: 22px; cursor: pointer;
+      }
+      .check input::before {
+        content: ''; display: block; margin: 3px; width: 16px; height: 16px;
+        background: white; border-radius: 50%; box-shadow: 0 1px 2px #0003;
+      }
+      .check input:checked { background: #065fd4; }
+      .check input:checked::before { transform: translateX(16px); }
+      @media (forced-colors: active) {
+        .check input { appearance: auto; }
+        .check input::before { display: none; }
+        [role="tab"][aria-selected="true"] { border-bottom: 3px solid Highlight; }
+      }
       button { padding: 10px 20px; border: none; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
       button.secondary { background: #eef0f4; color: #0f0f0f; border: 1px solid #ccd0d8; }
       button.small { padding: 5px 12px; border-radius: 16px; font-size: 12px; }
@@ -77,9 +112,9 @@
       .toast.error { background: #b3261e; }
       .meter { background: #eef0f4; border-radius: 8px; height: 8px; overflow: hidden; margin: 8px 0 4px; }
       .meter > span { display: block; height: 100%; background: var(--accent); width: 0; }
-      .remember-chip { margin: 8px 0 0 27px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: #5f6368; }
+      .remember-chip { margin: 2px 0 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: #5f6368; }
       .remember-chip b { color: #0f0f0f; }
-      .member-exceptions { margin: 10px 0 18px 27px; }
+      .member-exceptions { margin: 0; }
       .member-exceptions label { margin-top: 0; font-size: 13px; }
       .exception-add { display: flex; gap: 8px; }
       .exception-add input { flex: 1; min-width: 0; }
@@ -110,6 +145,9 @@
       @media (prefers-color-scheme: dark) {
         :root { --accent: #8dc8ff; }
         body { color: #f5f5f7; background: #161618; }
+        [role="tablist"] { border-color: #48484f; }
+        [role="tab"], #version { color: #b6b6bf; }
+        .check input:checked { background: #429af4; }
         .card { background: #242426; border-color: #48484f; }
         .auto-note, .card > .desc, small, .remember-chip, .exception-status,
         .logchannel, .logsub, .empty, footer { color: #b6b6bf; }
@@ -128,130 +166,160 @@
       @media (pointer: coarse) {
         input[type='text'], input[type='password'], input[type='number'] { font-size: 16px; min-height: 44px; }
         button, button.small, .logbtn { min-height: 44px; }
-        .check { align-items: center; min-height: 44px; }
+        .check, summary { min-height: 44px; }
+        .member-exceptions summary { padding: 12px 0; }
       }
       @media (max-width: 400px) {
-        body { padding: 20px 12px 60px; }
+        body { padding: 14px 12px 24px; }
         .card { padding: 16px 12px; }
-        .member-exceptions { margin-left: 0; }
+        [role="tab"] { font-size: 13px; padding-inline: 3px; }
+        h1 { font-size: 18px; }
+        header { gap: 8px; }
+        header img { width: 36px; height: 36px; }
+        .auto-note { font-size: 12px; }
         .exception-add { flex-wrap: wrap; }
         .exception-add input { flex-basis: 100%; }
       }
     </style>
   </head>
   <body>
-    <h1>Seth's YouTube Fixer</h1>
-    <p class="auto-note">Changes are saved automatically.</p>
+    <header>
+      <img src="../icons/icon48.png" width="42" height="42" alt="" />
+      <div>
+        <h1>Seth’s YouTube Fixer</h1>
+        <p class="auto-note">Changes are saved automatically.</p>
+      </div>
+      <span id="version"></span>
+    </header>
+    <div role="tablist" aria-label="Settings">
+      <button type="button" role="tab" id="tab-feed" aria-controls="panel-feed" aria-selected="true" tabindex="0">Feed</button>
+      <button type="button" role="tab" id="tab-comments" aria-controls="panel-comments" aria-selected="false" tabindex="-1">Comments</button>
+      <button type="button" role="tab" id="tab-log" aria-controls="panel-log" aria-selected="false" tabindex="-1">Action log</button>
+      <button type="button" role="tab" id="tab-data" aria-controls="panel-data" aria-selected="false" tabindex="-1">Data</button>
+    </div>
 
-    <section class="card">
-      <h2>🔎 Comment search</h2>
-      <label for="apiKey">YouTube Data API key</label>
-      <div class="key-row">
-        <input id="apiKey" type="password" placeholder="AIza…" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" />
-        <button type="button" id="toggleKey" class="key-toggle" aria-label="Show or hide the API key">Show</button>
-      </div>
-      <small>Used only for “Find in comments”. Hidden by default; click <b>Show</b> to reveal it. Stored locally in this browser; never synced or sent anywhere except Google’s API.</small>
-      <div class="help">
-        <b>How to get a free API key (~3 min):</b>
-        <ol>
-          <li>Open the <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> and create a project.</li>
-          <li>Enable the <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> — the only API you need.</li>
-          <li><b>Wait a few minutes</b> for it to activate. Until it does, the next step’s <em>API restrictions</em> list shows “No items to display” and you can’t finish.</li>
-          <li>Create an <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">API key</a> (optionally restrict it to YouTube Data API v3) and paste it above.</li>
-        </ol>
-        <small>You don’t need to set up the OAuth consent screen — this key only reads public data. It uses your own Google quota (10,000 units/day). A key can’t be obtained automatically — it must be created in your account.</small>
-      </div>
-      <label for="scanCap">Comments to load per search</label>
-      <input id="scanCap" type="number" min="1000" max="200000" step="1000" />
-      <small>“Find in comments” loads up to this many comments (and replies) before pausing with a <b>Load more</b> button. Comments aren’t stored anywhere — this only bounds one search’s time and API quota. Default 50,000; max 200,000.</small>
-    </section>
-
-    <section class="card">
-      <h2>📊 API usage today (estimate)</h2>
-      <p class="desc">Roughly how much of your daily YouTube Data API quota this extension has used today — it resets at midnight Pacific, like Google’s. The API can’t report exact remaining quota to a key, so this counts <em>this extension’s</em> calls; other apps using the same key aren’t included.</p>
-      <div class="meter"><span id="quotaBar"></span></div>
-      <small id="quotaText">Loading…</small>
-      <label for="dailyQuota">Your daily quota (units)</label>
-      <input id="dailyQuota" type="number" min="1" step="100" />
-      <small>Default 10,000. Raise this only if you’ve requested a quota increase in Google Cloud.</small>
-      <p style="margin: 12px 0 0; font-size: 13px;">
-        <a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noopener">See exact usage in Google Cloud →</a>
-        &nbsp;·&nbsp;
-        <a id="resetQuota" href="#">Reset counter</a>
-      </p>
-    </section>
-
-    <section class="card">
-      <h2>📺 Feed</h2>
-      <div class="check">
-        <input id="hideShorts" type="checkbox" />
-        <label for="hideShorts">Hide Shorts from recommendations<small>Hides Shorts shelves/cards/nav across Home, Search, Subscriptions, and the sidebar. Applies immediately.</small></label>
-      </div>
-      <div class="check">
-        <input id="hideRecommendedPlaylists" type="checkbox" />
-        <label for="hideRecommendedPlaylists">Hide playlists from recommendations<small>Hides playlist and Mix recommendations on Home and in the Watch page sidebar. Applies immediately.</small></label>
-      </div>
-      <div class="check">
-        <input id="hideMembersOnly" type="checkbox" />
-        <label for="hideMembersOnly">Hide members-only videos<small>Hides video cards marked “Members only” across Home, Search, Subscriptions, channel pages, and the Watch page sidebar. Applies immediately, except for channels you add below.</small></label>
-      </div>
-      <div class="member-exceptions">
-        <label for="memberExceptionInput">Always show members-only videos from these channels</label>
-        <form id="memberExceptionForm" class="exception-add">
-          <input id="memberExceptionInput" type="text" placeholder="@handle or YouTube channel URL" aria-describedby="memberExceptionHelp memberExceptionStatus" autocomplete="off" spellcheck="false" />
-          <button id="addMemberException" type="submit">Add channel</button>
-        </form>
-        <small id="memberExceptionHelp">Add channels you’ve joined or want to keep seeing. Exceptions are saved in this browser and only affect the members-only filter.</small>
-        <p id="memberExceptionStatus" class="exception-status" role="status" aria-live="polite"></p>
-        <ul id="memberExceptionsList" class="exception-list" aria-label="Members-only channel exceptions"></ul>
-      </div>
-      <div class="check">
-        <input id="rememberHomeChip" type="checkbox" />
-        <label for="rememberHomeChip">Remember Home topic chip<small>When you click a non-All topic chip on YouTube Home, select it again automatically after refresh or the next Home visit. Clicking All clears it.</small></label>
-      </div>
-      <div class="remember-chip">
-        <span>Remembered chip: <b id="rememberedHomeChipText">None</b></span>
-        <button id="clearHomeChip" type="button" class="secondary small">Clear</button>
-      </div>
-      <div class="check">
-        <input id="rememberPlaylists" type="checkbox" />
-        <label for="rememberPlaylists">Remember playlist position<small>Resume at the last video you played when a playlist starts from the beginning. Pick any video in the list to start there instead. Positions stay in this browser.</small></label>
-      </div>
-      <div class="remember-chip">
-        <button id="clearPlaylists" type="button" class="secondary small">Clear saved playlist positions</button>
-        <div id="confirmPlaylists" hidden>
-          Clear positions for all accounts in this browser?
-          <button id="cancelClearPlaylists" type="button" class="secondary small">Cancel</button>
-          <button id="confirmClearPlaylists" type="button" class="danger small">Clear</button>
+    <div id="panel-feed" role="tabpanel" aria-labelledby="tab-feed" tabindex="0">
+      <section class="card">
+        <h2>Recommendations</h2>
+        <div class="check">
+          <input id="hideShorts" type="checkbox" />
+          <label for="hideShorts">Hide Shorts<small>Remove Shorts from Home, Search, Subscriptions and the sidebar.</small></label>
         </div>
-      </div>
-    </section>
+        <div class="check">
+          <input id="hideRecommendedPlaylists" type="checkbox" />
+          <label for="hideRecommendedPlaylists">Hide playlists from recommendations<small>Keep playlists and Mixes out of Home and the video sidebar.</small></label>
+        </div>
+        <div class="check">
+          <input id="hideMembersOnly" type="checkbox" />
+          <label for="hideMembersOnly">Hide members-only videos<small>Skip videos marked “Members only” except on channels you choose.</small></label>
+        </div>
+        <details class="member-exceptions">
+          <summary>Channel exceptions<span id="exceptionCount"></span></summary>
+          <label for="memberExceptionInput">Always show members-only videos from these channels</label>
+          <form id="memberExceptionForm" class="exception-add">
+            <input id="memberExceptionInput" type="text" placeholder="@handle or YouTube channel URL" aria-describedby="memberExceptionHelp memberExceptionStatus" autocomplete="off" spellcheck="false" />
+            <button id="addMemberException" type="submit">Add channel</button>
+          </form>
+          <small id="memberExceptionHelp">Add channels you’ve joined or want to keep seeing. Exceptions are saved in this browser and only affect the members-only filter.</small>
+          <p id="memberExceptionStatus" class="exception-status" role="status" aria-live="polite"></p>
+          <ul id="memberExceptionsList" class="exception-list" aria-label="Members-only channel exceptions"></ul>
+        </details>
+      </section>
 
-    <section class="card">
-      <h2>🗄️ Feedback cache</h2>
-      <p class="desc">Captured “Less like this” / “Don’t recommend channel” tokens, kept in this browser. Survives tab switches and restarts.</p>
-      <label for="ttlDays">Expires after (days)</label>
-      <input id="ttlDays" type="number" min="0.1" max="365" step="0.5" />
-      <small>How long a captured token stays usable. Lower it if old tokens start getting rejected.</small>
-      <label for="maxVideos">Max cached videos</label>
-      <input id="maxVideos" type="number" min="100" max="50000" step="100" />
-      <small>How many videos (and channels) to keep; the oldest are dropped first. Lower this if a large cache is slowing things down.</small>
-      <div class="meter"><span id="cacheBar"></span></div>
-      <small id="cacheSize">Measuring…</small>
-    </section>
+      <section class="card">
+        <h2>Pick up where you left off</h2>
+        <div class="check">
+          <input id="rememberHomeChip" type="checkbox" />
+          <label for="rememberHomeChip">Remember Home topic chip<small>Reopen your last Home topic. Select All on YouTube to clear it.</small></label>
+        </div>
+        <div class="remember-chip">
+          <span>Remembered chip: <b id="rememberedHomeChipText">None</b></span>
+          <button id="clearHomeChip" type="button" class="secondary small">Clear</button>
+        </div>
+        <div class="check">
+          <input id="rememberPlaylists" type="checkbox" />
+          <label for="rememberPlaylists">Remember playlist position<small>Start at the last video you played unless you pick a different one.</small></label>
+        </div>
+        <div class="remember-chip">
+          <button id="clearPlaylists" type="button" class="secondary small">Clear saved playlist positions</button>
+          <div id="confirmPlaylists" hidden>
+            Clear positions for all accounts in this browser?
+            <button id="cancelClearPlaylists" type="button" class="secondary small">Cancel</button>
+            <button id="confirmClearPlaylists" type="button" class="danger small">Clear</button>
+          </div>
+        </div>
+      </section>
+    </div>
 
-    <section class="card">
-      <h2>♻️ Reset</h2>
-      <p class="desc">Clears captured tokens, the action log, playlist positions and all settings in this browser. Your YouTube account stays unchanged.</p>
-      <button id="reset" class="danger">Reset data for this extension</button>
-    </section>
+    <div id="panel-comments" role="tabpanel" aria-labelledby="tab-comments" tabindex="0" hidden>
+      <section class="card">
+        <h2>Comment search</h2>
+        <label for="apiKey">YouTube Data API key</label>
+        <div class="key-row">
+          <input id="apiKey" type="password" placeholder="AIza…" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" />
+          <button type="button" id="toggleKey" class="key-toggle" aria-label="Show or hide the API key">Show</button>
+        </div>
+        <small>Only “Find in comments” needs a key. It stays in this browser and goes only to Google’s API.</small>
+        <details class="help">
+          <summary>How to get a free API key (about 3 minutes)</summary>
+          <ol>
+            <li>Open the <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> and create a project.</li>
+            <li>Enable the <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> — the only API you need.</li>
+            <li><b>Wait a few minutes</b> for it to activate. Until it does, the next step’s <em>API restrictions</em> list shows “No items to display” and you can’t finish.</li>
+            <li>Create an <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">API key</a> (optionally restrict it to YouTube Data API v3) and paste it above.</li>
+          </ol>
+          <small>You don’t need to set up the OAuth consent screen — this key only reads public data. It uses your own Google quota (10,000 units/day). A key can’t be obtained automatically — it must be created in your account.</small>
+        </details>
+        <label for="scanCap">Comments to load per search</label>
+        <input id="scanCap" type="number" min="1000" max="200000" step="1000" />
+        <small>After this many comments and replies, choose <b>Load more</b> to continue. The default is 50,000 and the maximum is 200,000.</small>
+      </section>
 
-    <section class="card">
-      <h2>📝 Action log</h2>
-      <p class="desc">Everything you (or YouTube’s own menus) marked. Undo/Redo runs through an open YouTube tab.</p>
-      <div id="logStatus"></div>
-      <div id="log"></div>
-    </section>
+      <section class="card">
+        <h2>Estimated API usage today</h2>
+        <p class="desc">Counts only this extension’s requests. The estimate resets at midnight Pacific.</p>
+        <div class="meter"><span id="quotaBar"></span></div>
+        <small id="quotaText">Loading…</small>
+        <label for="dailyQuota">Your daily quota (units)</label>
+        <input id="dailyQuota" type="number" min="1" step="100" />
+        <small>Default 10,000. Raise this only if you’ve requested a quota increase in Google Cloud.</small>
+        <p style="margin: 12px 0 0; font-size: 13px;">
+          <a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noopener">See exact usage in Google Cloud →</a>
+          &nbsp;·&nbsp;
+          <a id="resetQuota" href="#">Reset counter</a>
+        </p>
+      </section>
+    </div>
+
+    <div id="panel-log" role="tabpanel" aria-labelledby="tab-log" tabindex="0" hidden>
+      <section class="card">
+        <h2>Recommendation feedback</h2>
+        <p class="desc">Review feedback from the extension and YouTube menus. Keep a YouTube tab open to undo or redo an action.</p>
+        <div id="logStatus"></div>
+        <div id="log"></div>
+      </section>
+    </div>
+
+    <div id="panel-data" role="tabpanel" aria-labelledby="tab-data" tabindex="0" hidden>
+      <section class="card">
+        <h2>Feedback cache</h2>
+        <p class="desc">Stores YouTube’s “Less like this” and “Don’t recommend channel” actions in this browser so you can use them later.</p>
+        <label for="ttlDays">Expires after (days)</label>
+        <input id="ttlDays" type="number" min="0.1" max="365" step="0.5" />
+        <small>How long a captured token stays usable. Lower it if old tokens start getting rejected.</small>
+        <label for="maxVideos">Max cached videos</label>
+        <input id="maxVideos" type="number" min="100" max="50000" step="100" />
+        <small>How many videos (and channels) to keep; the oldest are dropped first. Lower this if a large cache is slowing things down.</small>
+        <div class="meter"><span id="cacheBar"></span></div>
+        <small id="cacheSize">Measuring…</small>
+      </section>
+
+      <section class="card">
+        <h2>Reset extension data</h2>
+        <p class="desc">Clears settings, your API key, feedback cache, action log, playlist positions and directions in this browser. Your YouTube account stays unchanged.</p>
+        <button id="reset" class="danger">Reset data for this extension</button>
+      </section>
+    </div>
 
     <footer>by <b>Seth A. Robinson</b> · <a href="https://www.rtsoft.com" target="_blank" rel="noopener">rtsoft.com</a></footer>
     <div id="savedMsg" class="toast" role="status" aria-live="polite"></div>

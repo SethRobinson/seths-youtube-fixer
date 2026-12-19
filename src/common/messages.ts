@@ -34,7 +34,7 @@ export type SyfMessage =
   | { type: 'SYF_WIPE'; mode: 'delete-token'; token: string; authUser?: string; pageId?: string }
   | { type: 'SYF_MA_SCAN'; startMs: number; endMs: number }
   | { type: 'SYF_MA_DELETE'; startMs: number; endMs: number; tokens: string[] }
-  | { type: 'SYF_OPEN_OPTIONS' }
+  | { type: 'SYF_OPEN_OPTIONS'; section?: 'comments' }
   | { type: 'SYF_OPEN_PAGE'; page: 'wipe'; minutes?: number; authUser?: string; pageId?: string }
   | { type: 'SYF_RELAY_REPLAY'; id: string; kind: 'undo' | 'redo' }
   | { type: 'SYF_DO_REPLAY'; id: string; kind: 'undo' | 'redo'; owner: FeedbackOwner }

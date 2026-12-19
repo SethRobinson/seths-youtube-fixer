@@ -9,7 +9,7 @@ await wait(1500);
 
 const id = await findExtensionId(context);
 const ext = await context.newPage();
-await ext.goto(`chrome-extension://${id}/options/options.html`);
+await ext.goto(`chrome-extension://${id}/options/options.html#log`);
 
 // Wait for the log to render (or the empty-state).
 await ext.waitForSelector('#log .logrow, #log .empty', { timeout: 10000 });
