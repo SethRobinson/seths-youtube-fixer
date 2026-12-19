@@ -194,14 +194,23 @@ test('foreground history review deletes only the reviewed tokens and stops on fa
   assert.equal(shadow.querySelector('#scan').disabled, true);
 });
 
-test('phone toolbar opens settings in a tab and submits/undoes only through isolated code', async () => {
-  const code = await compile('src/content/youtube.ts');
-  const { document } = parseHTML('<html><body><ytm-app><ytm-slim-video-metadata-renderer></ytm-slim-video-metadata-renderer></ytm-app></body></html>');
+async function watchToolbar({ safari = true, mobile = true, reduced = false } = {}) {
+  const code = await compile('src/content/youtube.ts', safari);
+  const mount = mobile ? '<ytm-app><ytm-slim-video-metadata-renderer></ytm-slim-video-metadata-renderer></ytm-app>'
+    : '<ytd-watch-metadata></ytd-watch-metadata>';
+  const { document } = parseHTML(`<html dir="rtl"><body>${mount}</body></html>`);
   document.cookie = 'SAPISID=fixture-cookie';
   const frames = [], requests = [], sent = [], listeners = {};
   let active = false;
-  const location = new URL('https://m.youtube.com/watch?v=abcdefghijk');
-  const window = { addEventListener: (name, fn) => { listeners[name] = fn; }, postMessage() {} };
+  const location = new URL(`https://${mobile ? 'm' : 'www'}.youtube.com/watch?v=abcdefghijk`);
+  const observers = new Map();
+  class ResizeObserver {
+    constructor(fn) { this.fn = fn; }
+    observe(el) { observers.set(el, this.fn); }
+    disconnect() { observers.clear(); }
+  }
+  const matchMedia = (query) => ({ matches: reduced && query.includes('prefers-reduced-motion') });
+  const window = { addEventListener: (name, fn) => { listeners[name] = fn; }, postMessage() {}, matchMedia, ResizeObserver };
   const chrome = {
     storage: { local: { get: async () => ({}) }, onChanged: { addListener() {} } },
     runtime: { id: 'test', onMessage: { addListener() {} }, getURL: (path) => `safari-web-extension://test/${path}`,
@@ -214,7 +223,7 @@ test('phone toolbar opens settings in a tab and submits/undoes only through isol
         return { ok: true };
       } },
   };
-  vm.runInNewContext(code, { document, window, location, chrome, URL, URLSearchParams,
+  vm.runInNewContext(code, { document, window, location, chrome, URL, URLSearchParams, ResizeObserver, matchMedia,
     crypto: webcrypto, TextEncoder, console: { log() {} },
     MutationObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: (fn) => frames.push(fn), setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -233,8 +242,13 @@ test('phone toolbar opens settings in a tab and submits/undoes only through isol
   };
   const buttonState = () => document.querySelector('[data-action="nah"]')?.dataset.state;
   await settle(() => buttonState() === 'ready');
+  return { document, window, requests, sent, listeners, buttonState, settle, observers };
+}
+
+test('phone toolbar opens settings in a tab and submits/undoes only through isolated code', async () => {
+  const { document, window, requests, sent, listeners, buttonState, settle } = await watchToolbar();
   assert.equal(document.querySelectorAll('#syf-bar').length, 1);
-  assert.equal(document.querySelectorAll('.syf-more-actions button').length, 5);
+  assert.equal(document.querySelectorAll('.syf-action-scroll .syf-btn').length, 7);
   document.querySelector('[data-action="info"]').click();
   assert.ok(sent.some((message) => message.type === 'SYF_OPEN_OPTIONS'));
   assert.equal(document.querySelector('iframe'), null);
@@ -258,6 +272,80 @@ test('phone toolbar opens settings in a tab and submits/undoes only through isol
   document.querySelector('[data-action="nah"]').click();
   await settle(() => buttonState() === 'error');
   assert.equal(requests.length, 2, 'signed-out pages cannot submit previously cached feedback');
+});
+
+for (const reduced of [false, true]) test(`compact toolbar follows native scrolling, taps and resize (reduced motion: ${reduced})`, async () => {
+  // Cover both the mobile page and Safari's Request Desktop Website layout.
+  const { document, requests, sent, observers } = await watchToolbar({ mobile: !reduced, reduced });
+  const bar = document.querySelector('#syf-bar.syf-bar-mobile');
+  assert.equal(bar.querySelector('details, .syf-more'), null);
+  const scroller = bar.querySelector('.syf-action-scroll');
+  assert.equal(scroller.closest('[dir]').dir, 'ltr');
+  const actions = scroller.querySelector('.syf-actions');
+  const buttons = [...actions.querySelectorAll('button.syf-btn')];
+  assert.deepEqual(buttons.map(b => b.dataset.action),
+    ['nah', 'hate-channel', 'pause-history', 'wipe', 'find-comments', 'thumbnail', 'info']);
+  assert.deepEqual(buttons.map(b => b.textContent || b.getAttribute('aria-label')),
+    ['Less like this', 'Don’t recommend channel', '⏸ Pause history', 'Forget recent', 'Find in comments', 'Show thumbnail', 'ℹ Info']);
+
+  // linkedom has no layout. Model a native scrollport and seven unequal buttons.
+  let width = 310, contentWidth = 0;
+  const rect = (left, width) => ({ left, width, right: left + width, top: 0, height: 44, bottom: 44 });
+  scroller.scrollLeft = 0;
+  scroller.getBoundingClientRect = () => rect(40, width);
+  actions.getBoundingClientRect = () => rect(40 - scroller.scrollLeft, contentWidth);
+  for (const [i, size] of [122, 212, 142, 130, 155, 44, 70].entries()) {
+    const offset = contentWidth;
+    buttons[i].getBoundingClientRect = () => rect(40 + offset - scroller.scrollLeft, size);
+    contentWidth += size + 6;
+  }
+  Object.defineProperties(scroller, {
+    clientWidth: { get: () => width }, scrollWidth: { get: () => Math.max(contentWidth, width) },
+  });
+  function swipe(left) {
+    scroller.scrollLeft = left;
+    scroller.dispatchEvent(new document.defaultView.Event('scroll'));
+  }
+  const moves = [];
+  scroller.scrollTo = ({ left, behavior }) => { moves.push(behavior); swipe(left); };
+  const arrows = [...bar.querySelectorAll('button.syf-scroll-arrow')];
+  assert.deepEqual(arrows.map(b => b.dataset.direction), ['left', 'right']);
+  for (const arrow of arrows) {
+    Object.defineProperty(arrow, 'offsetWidth', { value: 44 });
+    assert.equal(arrow.getAttribute('aria-controls'), scroller.id);
+    assert.ok(arrow.getAttribute('aria-label')?.includes(arrow.dataset.direction));
+  }
+  function checkEdges(left, right) {
+    assert.deepEqual(arrows.map(b => b.disabled), [!left, !right]);
+    assert.deepEqual(arrows.map(b => b.hidden), [!left, !right]);
+  }
+  assert.ok(observers.has(scroller) && observers.has(actions));
+  observers.get(actions)([{ target: actions }]);
+  checkEdges(false, true);
+  const count = sent.length;
+  arrows[1].click();
+  checkEdges(true, true);
+  assert.equal(buttons[1].getBoundingClientRect().left, scroller.getBoundingClientRect().left + 44);
+  swipe(contentWidth - width - 0.3); // fractional WebKit endpoint
+  checkEdges(true, false);
+  arrows[0].click();
+  checkEdges(true, true);
+  assert.equal(buttons[4].getBoundingClientRect().right, scroller.getBoundingClientRect().right - 44);
+  assert.deepEqual(moves, Array(2).fill(reduced ? 'instant' : 'smooth'));
+  assert.equal(sent.length, count, 'arrow taps only scroll the toolbar');
+  assert.equal(requests.length, 0);
+  swipe(-4); // iOS overscroll
+  checkEdges(false, true);
+  width = 1050;
+  scroller.scrollLeft = 0;
+  observers.get(scroller)([{ target: scroller }]);
+  checkEdges(false, false);
+});
+
+test('desktop Chromium keeps the original toolbar without scroll arrows', async () => {
+  const { document } = await watchToolbar({ safari: false, mobile: false });
+  assert.equal(document.querySelectorAll('#syf-bar button.syf-btn').length, 7);
+  assert.equal(document.querySelector('.syf-bar-mobile, .syf-scroll-arrow, .syf-action-scroll'), null);
 });
 
 for (const safari of [true, false]) test(`${safari ? 'Safari' : 'Chromium'} search row, pop-out, thumbnail and author open the intended URLs`, async () => {

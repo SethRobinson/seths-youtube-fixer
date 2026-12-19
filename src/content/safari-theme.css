@@ -38,8 +38,7 @@
   color: var(--syf-text);
 }
 
-:is(.syf-bar, .syf-modal) .syf-btn,
-.syf-bar .syf-more summary {
+:is(.syf-bar, .syf-modal) .syf-btn {
   -webkit-appearance: none;
   appearance: none;
   background: var(--syf-button);
@@ -47,8 +46,7 @@
   -webkit-text-fill-color: currentColor;
 }
 
-:is(.syf-bar, .syf-modal) .syf-btn[data-state='ready']:hover,
-.syf-bar .syf-more summary:hover {
+:is(.syf-bar, .syf-modal) .syf-btn[data-state='ready']:hover {
   background: var(--syf-hover);
 }
 

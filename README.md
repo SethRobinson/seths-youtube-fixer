@@ -95,7 +95,9 @@ This is on by default. It remembers the last video you played in each playlist i
 
 For a series listed newest first, choose **Play in reverse** above the videos on the playlist page. It starts at the last video if YouTube has loaded enough of the list. Otherwise, pick the video you want to start with.
 
-Already watching? Click **Reverse** in the toolbar (**More → Reverse** on mobile or Safari). From video 12, the next videos will be 11, 10, and so on until video 1. Click again for normal order. The extension remembers the direction separately for each playlist and account in this browser, even with position memory off. Your YouTube playlist stays in its original order.
+Already watching? Tap **Reverse** in the extension toolbar or next to YouTube’s **Loop** and **Shuffle** buttons in the playlist panel. On iPhone and iPad, **Reverse** comes first in the toolbar. Swipe left or tap the arrow to see the other buttons.
+
+From video 12, you’ll see 11, 10, and so on until video 1. Tap **Reverse ✓** to go back to normal order. The extension remembers the direction separately for each playlist and account in this browser, even with position memory off. Your YouTube playlist stays in its original order.
 
 ## Beware
 

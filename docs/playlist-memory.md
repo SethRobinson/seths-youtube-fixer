@@ -32,9 +32,11 @@ In-video seeking remains YouTube's responsibility.
 
 ## Reverse playback
 
-**Play in reverse** on the playlist page and **Reverse** on the watch toolbar
-(**More → Reverse** on compact layouts) control one playlist at a time. The
-worker stores up to 200 account/playlist pairs in `syf.reversedPlaylists`.
+Choose **Play in reverse** on the playlist page or **Reverse** while watching.
+On mobile and iPad the toolbar puts **Reverse** first. The playlist panel also
+shows it next to Loop and Shuffle when YouTube renders that group. The two
+buttons share one setting and both display **Reverse ✓** when enabled.
+The worker stores up to 200 account/playlist pairs in `syf.reversedPlaylists`.
 Clearing positions or turning off position memory leaves directions intact.
 Turning off Reverse removes that pair. Reset data clears both stores.
 
@@ -48,6 +50,9 @@ Turning off Reverse removes that pair. Reset data clears both stores.
   the last video. The overview uses `PLAYLIST_END` for a complete list.
 - `src/content/playlist-reverse.ts` handles the main player's ended event, Next
   and Previous buttons and Shift+N / Shift+P. Next counts down and stops at 1.
+  Mobile uses the same class for Previous and Next, so only a pair of controls
+  is intercepted. The mobile playlist header lives outside the video list.
+  Recheck its action group when the panel opens and during normal page updates.
   A matching panel link lets YouTube navigate in place. A direct watch URL
   works when a row is missing but the bridge supplied its video ID. The hop
   to video 1 uses `t=0s` to prevent automatic resume on a fresh page load.
@@ -60,10 +65,10 @@ Turning off Reverse removes that pair. Reset data clears both stores.
 the Chromium and Safari bundles with mock players, DOM and storage. This covers
 SPA navigation, explicit row selection, scroll cancellation, playlist reordering,
 ads, account changes, settings, concurrent writes, eviction, reset, reverse
-3 → 2 → 1 playback, partial lists, player controls and shortcut handling.
+3 → 2 → 1 playback, partial lists, player controls, shortcut handling, delayed
+panel rendering, replacement of native controls and synchronized toggles.
 
-Live validation is pending. With browser-control permission, check Play all,
-opening a playlist card, selecting the first row deliberately and returning to
-a long playlist. Check automatic reverse transitions with and without a visible
-playlist panel, including stopping at 1. Recheck mobile Safari after rebuilding
-the iOS wrapper.
+Seth confirmed that position memory worked on build 7. For live validation of
+build 8, check Play all, opening a playlist card, selecting the first row
+deliberately and returning to a long playlist. Check automatic reverse
+transitions with and without a visible playlist panel, including stopping at 1.

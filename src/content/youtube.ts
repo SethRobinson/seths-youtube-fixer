@@ -17,6 +17,7 @@ import { HOME_CHIP_SELECTOR, isMobileYouTube, watchMount, playerHost } from '../
 import { withTimeout } from '../common/async';
 import { showToast } from './toast';
 import { PlaylistMemory } from './playlist-memory';
+import { mountMobileToolbar } from './mobile-toolbar';
 
 const TAG = '[SYF]';
 const BAR_ID = 'syf-bar';
@@ -1210,20 +1211,7 @@ function buildBar(): HTMLElement {
   const bar = document.createElement('div');
   bar.id = BAR_ID;
   bar.className = 'syf-bar';
-  const compact = isMobileYouTube() || IS_SAFARI;
-  let extra: HTMLElement = bar;
-  if (compact) {
-    bar.classList.add('syf-bar-mobile');
-    const details = document.createElement('details');
-    details.className = 'syf-more';
-    const summary = document.createElement('summary');
-    summary.textContent = 'More';
-    details.appendChild(summary);
-    extra = document.createElement('div');
-    extra.className = 'syf-more-actions';
-    details.appendChild(extra);
-    bar.appendChild(details);
-  }
+  if (isMobileYouTube() || IS_SAFARI) bar.classList.add('syf-bar-mobile');
 
   for (const def of BUTTONS) {
     const btn = document.createElement('button');
@@ -1244,9 +1232,7 @@ function buildBar(): HTMLElement {
     btn.disabled = false; // clickable; availability is conveyed via data-state
     btn.dataset.state = ['info', 'wipe', 'pause-history', 'thumbnail'].includes(def.action) ? 'ready' : 'disabled';
     btn.addEventListener('click', () => onClick(def.action));
-    if (compact && !['nah', 'hate-channel'].includes(def.action)) extra.appendChild(btn);
-    else if (compact) bar.insertBefore(btn, bar.querySelector('.syf-more'));
-    else bar.appendChild(btn);
+    bar.appendChild(btn);
     buttons[def.action] = btn;
   }
   updateHistoryButton();
@@ -1336,24 +1322,33 @@ function notifyIfContextLost(): boolean {
   return !valid;
 }
 
+let detachMobileToolbar: (() => void) | undefined;
+
 function ensureBar(): void {
   const videoId = getVideoId();
   syncWatchVideo(videoId);
+  const existing = document.getElementById(BAR_ID);
+  if (!existing || !videoId) {
+    detachMobileToolbar?.();
+    detachMobileToolbar = undefined;
+  }
   if (!videoId) {
-    document.getElementById(BAR_ID)?.remove();
+    existing?.remove();
     // Off a watch page: keep observing so we re-inject when the user navigates back.
     observeForChanges();
     return;
   }
 
-  if (!document.getElementById(BAR_ID)) {
+  if (!existing) {
     const mount = findMount();
     if (!mount) {
       // Mount not in the DOM yet (hydrating) — keep observing until it appears.
       observeForChanges();
       return;
     }
-    mount.prepend(buildBar());
+    const bar = buildBar();
+    mount.prepend(bar);
+    if (bar.classList.contains('syf-bar-mobile')) detachMobileToolbar = mountMobileToolbar(bar);
     lastRefreshedVideoId = null; // YouTube can replace the entire mount without changing videos.
     console.log(TAG, 'bar injected for video', videoId);
     chrome.runtime?.sendMessage?.({ type: 'SYF_INJECTED', videoId } as SyfMessage).catch(() => {});

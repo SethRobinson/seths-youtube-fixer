@@ -10,7 +10,8 @@ const RESUME_ID = 'syf-playlist-resume';
 // explicitly selected panel row only if the link identifies this exact item.
 function selectedIndex(listId: string, videoId: string): number | undefined {
   for (const a of document.querySelectorAll(
-    'ytd-playlist-panel-video-renderer[selected] a[href*="index="], ytm-playlist-panel-video-renderer[selected] a[href*="index="]'
+    'ytd-playlist-panel-video-renderer[selected] a[href*="index="], ' +
+    'ytm-playlist-panel-video-renderer:is([selected], [aria-selected="true"]) a[href*="index="]'
   )) {
     const q = watchLink(a);
     const n = Number(q?.get('index'));

@@ -17,11 +17,13 @@ access in Safari; this extension cannot modify the native YouTube app.
 - Authenticated feedback remains in the isolated script. Its signed origin is the
   current HTTPS `www.youtube.com` or `m.youtube.com` origin, with live client and
   account context. Missing cookies fail before sending. No tokens are fabricated.
-- The phone toolbar has two primary actions and **More**, with 44px minimum touch
-  heights. Settings open in a tab. Home-chip discovery excludes Explore launchers;
-  feed-filter CSS includes mobile cards and preserves channel exceptions.
+- Swipe the toolbar horizontally or tap an edge arrow to reveal more buttons.
+  Arrows appear only where there are more actions. The row uses native scrolling,
+  44px minimum touch targets and reduced-motion support, including when Safari
+  requests the desktop site. Settings open in a tab. Home-chip discovery excludes
+  Explore launchers. Feed filters cover mobile cards and preserve channel exceptions.
 - Safari appends `src/content/safari-theme.css` to its content stylesheet. Toolbar,
-  disclosure, dialogs, and toasts follow `prefers-color-scheme` with their own
+  arrows, dialogs, and toasts follow `prefers-color-scheme` with their own
   paired foreground/background colors. Unavailable buttons keep readable muted
   text; the surrounding page's color scheme is not changed.
 - Settings, the popup, and the foreground My Activity review also follow system
@@ -32,8 +34,9 @@ access in Safari; this extension cannot modify the native YouTube app.
   storage on both platforms.
 - [Playlist memory](playlist-memory.md) uses the same on-device storage and
   navigation rules on desktop and mobile layouts. The playlist page has a
-  dismissible Resume link and a **Play in reverse** button. The watch toolbar
-  offers **More → Reverse** on both iPhone and iPad.
+  dismissible Resume link and a **Play in reverse** button. **Reverse** comes
+  first on the watch toolbar and also appears beside Loop and Shuffle when
+  the playlist panel exposes those controls.
 - Comment search uses an extension tab and one reusable YouTube tab for matches
   and author links. Matches use YouTube’s desktop layout in that tab so YouTube
   can highlight the selected comment or reply. See [comment search](comment-search.md#opening-a-match-on-iphone-or-ipad).
@@ -112,6 +115,17 @@ After installing, enable **Settings → Apps → Safari → Extensions → Seth�
 Fixer**, then grant access on YouTube. Allow My Activity for Forget recent, and
 Google APIs for comment search. Sign in within Safari. The containing app includes
 these instructions. Chrome's settings/session are not transferred.
+
+## Build 8 verification — 2026-12-19
+
+Both the iPhone 17 Pro and the 13-inch M4 iPad Pro reported **0.1.4 (8)**
+after installation. TypeScript, 171 offline tests, WebKit validation and
+deep signature verification passed. The embedded manifest, content scripts,
+stylesheet and background worker matched the local Safari build by SHA-256.
+
+The toolbar and playlist panel tests use mock pages. Live Safari checks remain
+for swiping, arrow taps in both orientations, opening the playlist panel,
+toggling either Reverse button and letting a video advance to the previous entry.
 
 ## Build 7 verification — 2026-12-19
 

@@ -5,8 +5,22 @@ import { showToast } from './toast';
 
 const PLAYER = '#movie_player, #player, .player-container, #player-container-inner';
 const AD = '.ad-showing, .ad-interrupting';
+const MOBILE_STEP = 'button.player-middle-controls-prev-next-button';
 export const LIST_ROWS = 'ytd-playlist-video-renderer, ytm-playlist-video-renderer';
 export const PANEL_ROWS = 'ytd-playlist-panel-video-renderer, ytm-playlist-panel-video-renderer';
+
+function playlistControls(): Element | undefined {
+  // Mobile renders its header outside the list of videos. Prefer the inner
+  // group with Loop and Shuffle, leaving Save and the overflow menu alone.
+  for (const selector of [
+    'ytm-playlist-engagement-panel-header .playlist-engagement-panel-top-level-buttons, ytd-playlist-panel-renderer #top-level-buttons-computed',
+    'ytm-playlist-panel-renderer .playlist-panel-controls, ytd-playlist-panel-renderer #playlist-actions',
+  ]) {
+    for (const group of document.querySelectorAll(selector)) {
+      if (!group.closest('[hidden], [aria-hidden="true"]')) return group;
+    }
+  }
+}
 
 export function mainVideo(target: EventTarget | null): target is HTMLVideoElement {
   const el = target as Element | null;
@@ -59,6 +73,8 @@ export class PlaylistReverse {
   private activeOnArrival?: boolean;
   private navigating = false;
   private button?: HTMLButtonElement;
+  private panelButton?: HTMLButtonElement;
+  private pending?: HTMLButtonElement;
 
   constructor(private refresh: () => void) {
     chrome.storage.local.get(REVERSED_PLAYLISTS_KEY).then(o => {
@@ -76,9 +92,21 @@ export class PlaylistReverse {
       if (this.active && mainVideo(e.target) && e.target.ended && !e.target.loop) this.step(e, -1);
     }, true);
     document.addEventListener('click', e => {
+      if (this.listId && (e.target as Element)?.closest?.('ytm-playlist-panel-entry-point')) {
+        requestAnimationFrame(() => this.refresh());
+      }
       if (!this.active || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.button > 0) return;
-      const control = (e.target as Element)?.closest?.('.ytp-next-button, .ytp-prev-button');
-      if (control?.closest(PLAYER) && !control.closest(AD)) this.step(e, control.matches('.ytp-next-button') ? -1 : 1);
+      const control = (e.target as Element)?.closest?.('.ytp-next-button, .ytp-prev-button, ' + MOBILE_STEP);
+      if (!control || control.closest(AD)) return;
+      if (control.matches(MOBILE_STEP)) {
+        // Mobile uses the same class for Previous and Next. A lone button is ambiguous.
+        const pair = control.closest('ytm-watch-player-controls')?.querySelectorAll(MOBILE_STEP);
+        if (pair?.length === 2 && !control.matches(':disabled, [aria-disabled="true"]')) {
+          this.step(e, control === pair[1] ? -1 : 1);
+        }
+      } else if (control.closest(PLAYER)) {
+        this.step(e, control.matches('.ytp-next-button') ? -1 : 1);
+      }
     }, true);
     document.addEventListener('keydown', e => {
       if (!this.active || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing ||
@@ -94,7 +122,8 @@ export class PlaylistReverse {
       this.activeOnArrival = undefined;
       this.ready = this.navigating = false;
       this.button?.remove();
-      this.button = undefined;
+      this.panelButton?.remove();
+      this.button = this.panelButton = this.pending = undefined;
     }
     if (videoId && this.index !== index) this.last = this.lower = this.higher = undefined;
     this.account = account;
@@ -105,12 +134,29 @@ export class PlaylistReverse {
     if (!account || !listId || !this.keys) return;
     this.activeOnArrival ??= this.active;
     if (!this.button?.isConnected) this.button = this.mount();
-    const button = this.button;
-    if (!button || button.getAttribute('aria-pressed') === String(this.active)) return;
-    button.setAttribute('aria-pressed', String(this.active));
-    button.dataset.state = this.active ? 'active' : 'ready';
-    button.textContent = (videoId ? 'Reverse' : 'Play in reverse') + (this.active ? ' ✓' : '');
-    button.title = this.active ? 'Return to normal playlist order' : 'Play this playlist toward video 1';
+    const group = videoId ? playlistControls() : undefined;
+    if (group !== this.panelButton?.parentElement) {
+      this.panelButton?.remove();
+      this.panelButton = undefined;
+      if (group) {
+        this.panelButton = this.createButton();
+        this.panelButton.id = 'syf-playlist-panel-reverse';
+        group.append(this.panelButton);
+      }
+    }
+    this.renderButtons();
+  }
+
+  private renderButtons(): void {
+    for (const button of [this.button, this.panelButton]) {
+      if (!button) continue;
+      if (button.disabled !== !!this.pending) button.disabled = !!this.pending;
+      if (button.getAttribute('aria-pressed') === String(this.active)) continue;
+      button.setAttribute('aria-pressed', String(this.active));
+      button.dataset.state = this.active ? 'active' : 'ready';
+      button.textContent = (this.videoId ? 'Reverse' : 'Play in reverse') + (this.active ? ' ✓' : '');
+      button.title = this.active ? 'Return to normal playlist order' : 'Play this playlist toward video 1';
+    }
   }
 
   watch(data: PlaylistWatch): void {
@@ -135,16 +181,30 @@ export class PlaylistReverse {
     }
   }
 
-  private mount(): HTMLButtonElement | undefined {
+  private createButton(): HTMLButtonElement {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.action = 'reverse';
-    button.addEventListener('click', () => void this.toggle(button));
+    button.addEventListener('click', e => {
+      e.stopPropagation();
+      void this.toggle(button);
+    });
+    return button;
+  }
+
+  private mount(): HTMLButtonElement | undefined {
+    const button = this.createButton();
     if (this.videoId) {
-      const bar = document.querySelector('#syf-bar .syf-more-actions') ?? document.getElementById('syf-bar');
+      const bar = document.getElementById('syf-bar');
       if (!bar) return;
       button.className = 'syf-btn';
-      bar.insertBefore(button, bar.querySelector('[data-action="thumbnail"]'));
+      const actions = bar.querySelector('.syf-actions');
+      if (actions) {
+        actions.prepend(button);
+        actions.parentElement!.scrollLeft = 0;
+      } else {
+        bar.insertBefore(button, bar.querySelector('[data-action="thumbnail"]'));
+      }
     } else {
       const row = Array.from(document.querySelectorAll(LIST_ROWS)).find(el =>
         !el.closest('[hidden]') && Array.from(el.querySelectorAll('a[href*="list="]')).some(a =>
@@ -160,9 +220,10 @@ export class PlaylistReverse {
   private async toggle(button: HTMLButtonElement): Promise<void> {
     this.refresh();
     const { listId, account, keys } = this;
-    if (!listId || !account || !keys || button !== this.button || button.disabled) return;
+    if (!listId || !account || !keys || this.pending || (button !== this.button && button !== this.panelButton)) return;
     const reverse = !this.active;
-    button.disabled = true;
+    this.pending = button;
+    this.renderButtons();
     try {
       const result = await chrome.runtime.sendMessage({
         type: 'SYF_SET_PLAYLIST_REVERSE', account, listId, reverse,
@@ -172,7 +233,7 @@ export class PlaylistReverse {
       if (this.keys === keys) this.keys = reverse ? [{ account, listId }, ...keys] :
         keys.filter(k => k.account !== account || k.listId !== listId);
       this.refresh();
-      if (button !== this.button || this.active !== reverse) return;
+      if (this.pending !== button || this.active !== reverse) return;
       if (!reverse) return showToast('Normal playlist order restored.');
       if (!this.videoId || this.index === 1) {
         if (this.last && this.last.index > 1) return this.go(this.last);
@@ -182,13 +243,17 @@ export class PlaylistReverse {
     } catch {
       showToast('Could not save the playlist direction. Please try again.');
     } finally {
-      button.disabled = false;
+      if (this.pending === button) {
+        this.pending = undefined;
+        this.renderButtons();
+      }
     }
   }
 
   private step(e: Event, direction: -1 | 1): void {
     this.refresh();
     if (!this.active || !this.ready || !this.videoId ||
+        this.panelButton?.parentElement?.querySelector('ytm-toggle-button-renderer [aria-pressed="true"]:not(ytm-playlist-loop-button-renderer *)') ||
         document.querySelector(':is(' + PLAYER + '):is(' + AD + '), .ytp-shuffle-button[aria-pressed="true"]')) return;
     e.preventDefault();
     e.stopImmediatePropagation();

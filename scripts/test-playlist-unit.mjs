@@ -173,7 +173,11 @@ for (const safari of [false, true]) {
     await page.play(3);
     const toggle = page.reverse();
     assert.equal(toggle.getAttribute('aria-pressed'), 'false');
-    if (safari) assert.ok(toggle.closest('details.syf-more'));
+    if (safari) {
+      assert.ok(toggle.matches('.syf-action-scroll .syf-actions > button:first-child'));
+    } else {
+      assert.equal(toggle.nextElementSibling.dataset.action, 'thumbnail');
+    }
     toggle.click();
     await page.render();
     assert.deepEqual(page.preferences, [{ type: 'SYF_SET_PLAYLIST_REVERSE', ...reversed[0], reverse: true }]);
@@ -199,6 +203,80 @@ for (const safari of [false, true]) {
     assert.deepEqual(final.assignments, []);
     assert.deepEqual(final.redirects, []);
     assert.equal(final.saves[0].videoId, first);
+  });
+
+  test(`${browser} playlist panel and toolbar share Reverse across late renders and navigation`, async () => {
+    const page = await open(watch(later, 3), { positions: [] });
+    await page.play(3);
+    const { document } = page;
+    const panel = document.createElement('div');
+    const panelToggle = () => document.getElementById('syf-playlist-panel-reverse');
+    assert.equal(panelToggle(), null);
+    document.body.append(panel);
+
+    const nativeClicks = [];
+    function renderControls(renderer, attributes) {
+      panel.innerHTML = `<${renderer}><div ${attributes}>
+        <button aria-label="Loop playlist" aria-pressed="false"></button>
+        <button aria-label="Shuffle playlist" aria-pressed="false"></button>
+      </div></${renderer}>`;
+      const buttons = [...panel.querySelectorAll('button')];
+      for (const b of buttons) b.addEventListener('click', () => nativeClicks.push(b.getAttribute('aria-label')));
+      return buttons;
+    }
+    let native = safari
+      ? renderControls('ytm-playlist-engagement-panel-header', 'class="playlist-engagement-panel-top-level-buttons"')
+      : renderControls('ytd-playlist-panel-renderer', 'id="top-level-buttons-computed"');
+    function checkButtons(enabled) {
+      assert.equal(document.querySelectorAll('#syf-playlist-panel-reverse').length, 1);
+      assert.equal(document.querySelectorAll('#syf-bar button[data-action="reverse"]').length, 1);
+      assert.ok(native[0].parentElement.contains(panelToggle()));
+      for (const button of [panelToggle(), page.reverse()]) {
+        assert.equal(button.getAttribute('aria-pressed'), String(enabled));
+      }
+      assert.ok(native.every(b => panel.contains(b) && b.getAttribute('aria-pressed') === 'false'));
+    }
+
+    if (safari) {
+      const opener = document.createElement('ytm-playlist-panel-entry-point');
+      document.body.append(opener);
+      opener.click();
+      await page.render();
+    } else {
+      await page.render('yt-navigate-finish');
+    }
+    checkButtons(false);
+    panelToggle().click();
+    assert.ok(panelToggle().disabled && page.reverse().disabled);
+    page.reverse().click(); // A second tap while saving must not undo the first.
+    await page.render();
+    assert.ok(!panelToggle().disabled && !page.reverse().disabled);
+    checkButtons(true);
+    // YouTube can replace the panel without changing the current URL.
+    native = safari
+      ? renderControls('ytm-playlist-panel-renderer', 'class="playlist-panel-controls"')
+      : renderControls('ytd-playlist-panel-renderer', 'id="playlist-actions"');
+    await page.render('yt-navigate-finish');
+    await page.render('yt-navigate-finish');
+    checkButtons(true);
+    page.reverse().click();
+    await page.render();
+    checkButtons(false);
+    panelToggle().click();
+    await page.render();
+    checkButtons(true);
+    assert.deepEqual(nativeClicks, []);
+    for (const button of native) button.click();
+    assert.deepEqual(nativeClicks, ['Loop playlist', 'Shuffle playlist']);
+    assert.deepEqual(page.preferences, [true, false, true].map(reverse => ({
+      type: 'SYF_SET_PLAYLIST_REVERSE', ...reversed[0], reverse,
+    })));
+    page.end();
+    assertDestination(page, 2);
+    await page.navigate('/watch?v=' + second);
+    assert.equal(panelToggle(), null);
+    assert.equal(page.reverse(), null);
+    assert.ok(native.every(b => panel.contains(b)));
   });
 
   test(`${browser} enabling Reverse on the overview or first video starts at the verified last entry`, async () => {
@@ -284,6 +362,30 @@ for (const safari of [false, true]) {
         assert.equal(event.defaultPrevented, true);
         assertDestination(page, destination);
       }
+    }
+  });
+
+  if (safari) test('Mobile Reverse respects Shuffle and recognizes paired Previous and Next buttons', async () => {
+    for (const [index, destination] of [[0, 3], [1, 1]]) {
+      const page = await open(watch(second, 2), { directions: reversed });
+      await page.play(2);
+      const controls = page.document.createElement('ytm-watch-player-controls');
+      const step = '<button class="player-middle-controls-prev-next-button"><span></span></button>';
+      controls.innerHTML = step;
+      page.player.append(controls);
+      assert.equal(page.fire('click', controls.firstElementChild).defaultPrevented, false);
+      controls.innerHTML = step + '<button>Play</button>' + step;
+      const button = controls.querySelectorAll('span')[index];
+      const header = page.document.createElement('ytm-playlist-engagement-panel-header');
+      header.innerHTML = `<div class="playlist-engagement-panel-top-level-buttons">
+        <ytm-toggle-button-renderer><button aria-pressed="true">Shuffle</button></ytm-toggle-button-renderer>
+      </div>`;
+      page.document.body.append(header);
+      assert.equal(page.fire('click', button).defaultPrevented, false);
+      assert.deepEqual(page.assignments, []);
+      header.querySelector('button').setAttribute('aria-pressed', 'false');
+      assert.equal(page.fire('click', button).defaultPrevented, true);
+      assertDestination(page, destination);
     }
   });
 
@@ -461,6 +563,21 @@ for (const safari of [false, true]) {
     panel.querySelector('a').setAttribute('href', watch(first, 1));
     await page.context(first);
     assert.deepEqual(page.redirects, [page.origin + watch(later, 8)]);
+  });
+
+  if (safari) test('Mobile Safari reads a missing index only from an aria-selected playlist row', async () => {
+    const page = await open(watch(second), { positions: [] });
+    const row = page.document.createElement('ytm-playlist-panel-video-renderer');
+    row.innerHTML = `<a href="${watch(second, 2)}">Watch</a>`;
+    row.setAttribute('aria-selected', 'false');
+    page.document.body.append(row);
+    await page.context(second);
+    page.fire('playing');
+    assert.deepEqual(page.saves, []);
+    row.setAttribute('aria-selected', 'true');
+    await page.context(second);
+    page.fire('playing');
+    assert.deepEqual(page.saves, [{ ...saved, videoId: second, index: 2 }]);
   });
 
   test(`${browser} returning to the tab keeps an open thumbnail and restores playback on close`, async () => {
