@@ -6,9 +6,9 @@
 
 <!-- Local previews play this copy. GitHub replaces the standalone attachment below with its own player. -->
 <p align="center">
-  <video controls playsinline preload="metadata" width="480" style="max-width: 100%; border-radius: 12px; cursor: pointer"
+  <video controls playsinline preload="metadata" width="480" style="max-width: 100%; border-radius: 12px"
     aria-label="Play the 20-second demo of Seth's YouTube Fixer"
-    poster="docs/images/demo-poster.jpg" src="docs/images/demo-preview.mp4"></video>
+    poster="docs/images/demo-cover.jpg" src="docs/images/demo-preview.mp4"></video>
 </p>
 
 <div hidden>
