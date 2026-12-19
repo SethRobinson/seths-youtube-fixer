@@ -4,7 +4,18 @@
   <p><b>Take back control of YouTube.</b> Tell it what you don't want, remember your Home topic, forget what you just watched, and search every comment on a video.</p>
 </div>
 
+<!-- Local previews play this copy. GitHub replaces the standalone attachment below with its own player. -->
+<p align="center">
+  <video controls playsinline preload="metadata" width="480" style="max-width: 100%; border-radius: 12px; cursor: pointer"
+    aria-label="Play the 20-second demo of Seth's YouTube Fixer"
+    poster="docs/images/demo-poster.jpg" src="docs/images/demo-preview.mp4"></video>
+</p>
+
+<div hidden>
+
 https://github.com/user-attachments/assets/9156cc08-05e1-445f-888d-88949f6a974f
+
+</div>
 
 A free Chrome and Brave extension. No accounts, no tracking, no servers. Everything happens in your own browser.
 
