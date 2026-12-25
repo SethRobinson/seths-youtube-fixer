@@ -75,6 +75,10 @@ test('Log replay rejects legacy and stale actions, and moves on only after expli
   assert.equal((await replay()).ok, true);
   assert.deepEqual(attempts.map(([tab]) => tab), [1, 2]);
   assert.deepEqual(attempts[1][1], { type: 'SYF_DO_REPLAY', ...request, owner });
+  attempts.length = 0;
+  firstReply = () => { throw Error('Could not establish connection. Receiving end does not exist.'); };
+  assert.equal((await replay()).ok, true, 'a sleeping tab cannot block one that is awake');
+  assert.deepEqual(attempts.map(([tab]) => tab), [1, 2]);
   for (firstReply of [() => undefined, () => { throw Error('lost reply'); },
     () => ({ ok: false, error: 'timeout' }), () => ({ ok: false, error: 'account-mismatch' })]) {
     attempts.length = 0;

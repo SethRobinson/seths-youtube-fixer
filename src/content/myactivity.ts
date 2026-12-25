@@ -6,6 +6,7 @@
 // delete token; at/f.sid/bl come from the inline WIZ_global_data script.
 import type { SyfMessage, WipeResult } from '../common/messages';
 import { IS_SAFARI } from '../common/platform';
+import { isVideoId } from '../common/members-only';
 import { mountActivityReview } from '../wipe/activity-review';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -52,6 +53,7 @@ interface ScannedItem {
   ms: number | null;
   token: string | null;
   date: string | null;
+  videoId: string | null;
 }
 
 function parseToMs(dateStr: string | null, timeText: string | null, nowMs: number): number | null {
@@ -113,6 +115,21 @@ function ownTime(btn: Element): string | null {
   return null;
 }
 
+// The one video a card links to. A card naming several videos is ambiguous, so it
+// never matches: deleting it could remove more than the video the user chose.
+function videoOf(btn: Element): string | null {
+  const ids = new Set<string>();
+  for (const a of btn.closest('[data-token]')?.querySelectorAll('a[href]') ?? []) {
+    try {
+      const url = new URL(a.getAttribute('href')!, location.href);
+      if (!/^(www|m|music)\.youtube\.com$/.test(url.hostname)) continue;
+      const id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/shorts\/([^/]+)/)?.[1];
+      if (isVideoId(id)) ids.add(id);
+    } catch { /* ignore malformed links */ }
+  }
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
 // Walk the DOM in document order tracking the last time text (a group's shared
 // header time, for items with no inline time); the button's <c-wiz> ancestor holds
 // its delete token. Each item's time prefers its own inline timestamp (ownTime).
@@ -148,7 +165,7 @@ function collect(): ScannedItem[] {
         continue;
       }
       const timeText = ownTime(el) ?? lastTime;
-      const item: ScannedItem = { title: titleOf(el), timeText, ms: parseToMs(date, timeText, now), token, date };
+      const item: ScannedItem = { title: titleOf(el), timeText, ms: parseToMs(date, timeText, now), token, date, videoId: videoOf(el) };
       byToken.set(token, item);
       out.push(item);
     }
@@ -244,6 +261,12 @@ async function deleteReviewed(tokens: string[]): Promise<WipeResult> {
 chrome.runtime.onMessage.addListener((msg: SyfMessage, _sender, sendResponse) => {
   if (msg?.type === 'SYF_MA_SCAN') {
     sendResponse({ ok: true, mode: 'scan', matched: inWindow(collect(), msg.startMs, msg.endMs).map(toWire) });
+    return false;
+  }
+  if (msg?.type === 'SYF_MA_FIND_VIDEO') {
+    const items = collect();
+    const matched = isVideoId(msg.videoId) ? items.filter((i) => i.videoId === msg.videoId).map(toWire) : [];
+    sendResponse({ ok: true, matched, loaded: items.length });
     return false;
   }
   if (msg?.type === 'SYF_MA_DELETE') {

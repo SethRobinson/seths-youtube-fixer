@@ -50,8 +50,20 @@ for (const mobile of [false, true]) {
         return path === watch ? context() : messages.find(msg => msg.type === 'PLAYLIST_END');
       },
       clear() { messages.length = 0; },
+      captured: () => messages.filter(msg => msg.type === 'CAPTURE').flatMap(msg => msg.items),
     };
   }
+
+  test(`${browser} capture index keeps recently seen videos when it is full`, () => {
+    const page = open(overview);
+    const card = (videoId) => ({ videoId, menu: { items: [{ icon: { iconType: 'HIDE' }, feedbackEndpoint: { feedbackToken: 't' + videoId } }] } });
+    const id = (n) => 'v' + String(n).padStart(10, '0');
+    const captured = (cards) => { page.show(cards); return page.captured(); };
+    assert.equal(captured([a, ...Array.from({ length: 4999 }, (_, n) => id(n))].map(card)).length, 5000);
+    assert.equal(captured([card(a)]).length, 0);
+    assert.equal(captured([card(id(5000))]).length, 1);
+    assert.equal(captured([card(a)]).length, 0, 'still on screen, so not evicted and re-sent');
+  });
 
   test(`${browser} reads both neighbors from the player without assuming its length is the total`, () => {
     const page = open();

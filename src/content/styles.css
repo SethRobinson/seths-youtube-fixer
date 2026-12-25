@@ -505,6 +505,15 @@ html.syf-hide-recommended-playlists ytd-watch-next-secondary-results-renderer yt
 .syf-modal-head .syf-activity-link {
   color: inherit;
 }
+.syf-forget-video:not([hidden]) {
+  margin-bottom: 14px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.35);
+}
+.syf-forget-video .syf-wipe-note {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
 .syf-wipe-presets {
   display: flex;
   flex-wrap: wrap;

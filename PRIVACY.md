@@ -46,7 +46,8 @@ The extension only ever talks to:
    that channel's public YouTube page without sending your login cookies, to resolve its
    name and permanent channel ID. This does not use your API key or API quota.
 2. **Google's My Activity (`myactivity.google.com`):** using your existing session, only
-   when you use "Forget recent", to delete YouTube activity you select.
+   when you use "Forget recent", to delete YouTube activity you select, or "Forget I watched
+   this video", to delete recent entries for the video you are on.
 3. **Google's YouTube Data API (`googleapis.com`):** only if you add an API key and use
    "Find in comments", to read public comments. The request includes **your** API key and
    uses **your** daily quota.

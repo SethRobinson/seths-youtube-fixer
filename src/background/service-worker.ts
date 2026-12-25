@@ -33,6 +33,7 @@ import {
 } from '../common/messages';
 import { isChannelId, resolveMemberChannel, type MemberChannelException } from '../common/channel-exceptions';
 import { IS_SAFARI, COMMENT_TABS, openCommentSearch } from '../common/platform';
+import { isVideoId } from '../common/members-only';
 import { playlistPositions, reversedPlaylists, validPlaylistKey, validPosition, MAX_PLAYLISTS } from '../common/playlists';
 
 chrome.runtime.onInstalled.addListener((details) => {
@@ -494,6 +495,55 @@ async function handleWipe(msg: WipeRequest): Promise<any> {
   }
 }
 
+// "Forget I watched this video": the click names one video, so there is no review
+// step. Only cards that link to exactly that video ID are deleted. The watch page
+// goes Home first, so YouTube's final playback report lands before we look.
+type ForgetResult = { status: 'deleted'; count: number } | { status: 'missing' | 'unloaded' | 'failed' };
+
+async function forgetVideoOnce(videoId: string, url: string): Promise<ForgetResult> {
+  let tabId: number | undefined;
+  try {
+    const tab = await chrome.tabs.create({ url, active: false });
+    tabId = tab.id!;
+    await waitTabComplete(tabId);
+    await delay(5000); // let the SPA render the activity list
+    const found = await sendToTab(tabId, { type: 'SYF_MA_FIND_VIDEO', videoId });
+    if (!found?.ok) return { status: 'failed' };
+    if (!found.matched.length) return { status: found.loaded ? 'missing' : 'unloaded' };
+    const tokens = found.matched.map((item: { token?: string }) => item.token ?? '');
+    // One attempt only: a lost reply doesn't mean the delete failed.
+    const res = await sendToTab(tabId, { type: 'SYF_MA_DELETE', startMs: 0, endMs: 0, tokens }, 1);
+    return res?.ok && res.deleted === tokens.length ? { status: 'deleted', count: tokens.length } : { status: 'failed' };
+  } catch {
+    return { status: 'failed' };
+  } finally {
+    if (tabId) await chrome.tabs.remove(tabId).catch(() => {});
+  }
+}
+
+async function forgetVideo(videoId: string, authUser: string, pageId: string, notifyTab?: number): Promise<void> {
+  const notify = async (message: string) => {
+    if (notifyTab !== undefined) await sendToTab(notifyTab, { type: 'SYF_TOAST', message }).catch(() => {});
+  };
+  const url = accountUrl(MA_URL, normalizeAuthUser(authUser), normalizePageId(pageId));
+  let result = await forgetVideoOnce(videoId, url);
+  // Google can take a little while to list a video that was only just started.
+  for (let retry = 0; retry < 2 && result.status === 'missing'; retry++) {
+    if (!retry) await notify('Waiting for Google to list that video in your activity…');
+    await delay(10_000);
+    result = await forgetVideoOnce(videoId, url);
+  }
+  await notify(
+    result.status === 'deleted'
+      ? `Forgotten. Removed ${result.count} ${result.count === 1 ? 'entry' : 'entries'} for that video from your YouTube activity.`
+      : result.status === 'missing'
+        ? 'Nothing was deleted: that video isn’t in your recent YouTube activity. Google may not have listed it yet, or watch history may be paused. Try Forget recent in a few minutes.'
+        : result.status === 'unloaded'
+          ? 'Nothing was deleted: My Activity showed no items. Check that you’re signed in to Google, then try Forget recent.'
+          : 'Couldn’t confirm that the video was forgotten. Check My Activity.'
+  );
+}
+
 // The options page identifies a row, never a free-standing token. Only the tab
 // with that row's account can read and replay the token using its live session.
 async function relayReplay(id: string, kind: 'undo' | 'redo'): Promise<any> {
@@ -504,7 +554,15 @@ async function relayReplay(id: string, kind: 'undo' | 'redo'): Promise<any> {
   const tabs = await chrome.tabs.query({ url: ['https://www.youtube.com/*', 'https://m.youtube.com/*'] });
   for (const tab of tabs) {
     if (tab.id === undefined) continue;
-    const result = await chrome.tabs.sendMessage(tab.id, { type: 'SYF_DO_REPLAY', id, kind, owner } satisfies SyfMessage);
+    let result: any;
+    try {
+      result = await chrome.tabs.sendMessage(tab.id, { type: 'SYF_DO_REPLAY', id, kind, owner } satisfies SyfMessage);
+    } catch (e) {
+      // Nothing was listening (a sleeping tab, or one opened before an extension
+      // update), so nothing was submitted. Any other error stays ambiguous.
+      if (/Receiving end does not exist/i.test(String(e))) continue;
+      throw e;
+    }
     // Only an explicit pre-submit refusal permits trying another tab. A lost
     // reply, timeout or transport error might follow a successful POST.
     if (result?.ok === false && result.error === 'account-mismatch' && result.attemptedSubmit === false) continue;
@@ -753,6 +811,16 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
     case 'SYF_WIPE':
       handleWipe(msg).then(sendResponse);
       return true;
+
+    case 'SYF_FORGET_VIDEO':
+      if (IS_SAFARI || !isVideoId(msg.videoId)) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      // Reply first: the page leaves for Home while the deletion runs here.
+      sendResponse({ ok: true });
+      void forgetVideo(msg.videoId, msg.authUser, msg.pageId, sender.tab?.id);
+      return false;
 
     case 'SYF_OPEN_OPTIONS':
       chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html') + (msg.section === 'comments' ? '#comments' : '') })

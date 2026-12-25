@@ -223,6 +223,7 @@ function extractTuples(root: any, membership?: MemberVideoState[]): any[] {
 // cache has its own (configurable) cap; this just bounds the in-page mirror.
 const INDEX_CAP = 5000;
 function cappedSet(map: Map<string, any>, key: string, value: any): void {
+  map.delete(key); // re-insert, so a video still on screen isn't evicted as the oldest
   map.set(key, value);
   if (map.size > INDEX_CAP) {
     const oldest = map.keys().next().value; // Map preserves insertion order

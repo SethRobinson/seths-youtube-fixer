@@ -58,7 +58,7 @@ const BUTTONS: BtnDef[] = [
   {
     action: 'wipe',
     label: 'Forget recent',
-    tip: 'Forget recent YouTube activity via My Activity. You’ll review the exact list before anything is deleted.',
+    tip: 'Forget the current video, or review and delete recent YouTube activity.',
   },
   { action: 'find-comments', label: 'Find in comments', tip: 'Search all public comments and replies.' },
   {
@@ -203,12 +203,16 @@ async function toggleHistory(): Promise<void> {
   b.textContent = 'Working…';
   let res: DirectHistoryResult | undefined = await toggleHistoryFromActiveTab();
   if (!IS_SAFARI && !res?.ok && !res?.attemptedSubmit) {
-    res = (await chrome.runtime.sendMessage({
-      type: 'SYF_HISTORY',
-      action: 'toggle',
-      authUser: activeAuthUser(),
-      pageId: activePageId(),
-    } as SyfMessage)) as DirectHistoryResult | undefined;
+    try {
+      res = (await chrome.runtime.sendMessage({
+        type: 'SYF_HISTORY',
+        action: 'toggle',
+        authUser: activeAuthUser(),
+        pageId: activePageId(),
+      } as SyfMessage)) as DirectHistoryResult | undefined;
+    } catch {
+      res = undefined; // worker gone or extension updated: restore the button below
+    }
   }
   b.disabled = false;
   b.dataset.state = 'ready';
@@ -1070,6 +1074,36 @@ async function onToggle(action: FeedbackAction): Promise<void> {
   await refreshAvailability();
 }
 
+async function forgetThisVideo(videoId: string): Promise<void> {
+  // The dialog can stay open while autoplay moves on. Never forget a different video.
+  if (videoId !== getVideoId()) {
+    showToast('The video changed. Open Forget recent again to forget this one.');
+    return;
+  }
+  // There is no review step, so require a known account rather than guessing slot 0.
+  const owner = feedbackOwner(ytConfig);
+  if (!owner) {
+    showToast('Couldn’t tell which YouTube account is active. Check that you’re signed in, reload the page and try again.');
+    return;
+  }
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: 'SYF_FORGET_VIDEO', videoId, authUser: owner.authUser, pageId: owner.pageId,
+    } satisfies SyfMessage);
+    if (!result?.ok) throw new Error('not started');
+  } catch {
+    if (!notifyIfContextLost()) showToast('Couldn’t start forgetting this video. Please try again.');
+    return;
+  }
+  showToast('Forgetting this video…');
+  playerHost()?.querySelector('video')?.pause();
+  // A full load, not an SPA hop, so playback ends instead of moving to the miniplayer.
+  const home = new URL('/', YT_ORIGIN);
+  const slot = new URL(location.href).searchParams.get('authuser');
+  if (slot && /^\d+$/.test(slot)) home.searchParams.set('authuser', slot);
+  location.assign(home.href);
+}
+
 function openWipePresets(): void {
   document.getElementById('syf-wipe')?.remove();
   const overlay = document.createElement('div');
@@ -1083,6 +1117,10 @@ function openWipePresets(): void {
   const presets = settings.wipePresetsMin?.length ? settings.wipePresetsMin : [15, 30, 60, 120];
   panel.innerHTML = `<div class="syf-modal-head"><strong>Forget recent ${youtubeActivityLink()}</strong><button class="syf-modal-close" title="Close">✕</button></div>
     <div class="syf-wipe-body">
+      <div class="syf-forget-video" hidden>
+        <button class="syf-btn" id="syf-forget-video">Forget I watched this video</button>
+        <p class="syf-wipe-note"></p>
+      </div>
       <p class="syf-wipe-note">Pick how far back to forget. The next step opens in a new tab and scans ${youtubeActivityLink()}. You’ll review the exact list before anything is deleted.</p>
       <div class="syf-wipe-presets">
         ${presets.map((m) => `<button class="syf-btn syf-wipe-preset" data-min="${m}">Last ${m} min</button>`).join('')}
@@ -1091,6 +1129,19 @@ function openWipePresets(): void {
       </div>
     </div>`;
   panel.querySelector('.syf-modal-close')!.addEventListener('click', () => overlay.remove());
+  const videoId = getVideoId();
+  // Safari can't run the background My Activity tab this needs.
+  if (videoId && !IS_SAFARI) {
+    const section = panel.querySelector<HTMLElement>('.syf-forget-video')!;
+    const title = current.videoId === videoId ? current.title : undefined;
+    section.querySelector('p')!.textContent =
+      `Goes to YouTube Home and deletes ${title ? `“${title}”` : 'this video'} from your recent YouTube activity right away, with no review step. This can’t be undone.`;
+    section.querySelector('button')!.addEventListener('click', () => {
+      overlay.remove();
+      void forgetThisVideo(videoId);
+    });
+    section.hidden = false;
+  }
   const open = (m: number) => {
     overlay.remove();
     try {
@@ -1462,6 +1513,11 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, _sender, sendResponse) =>
   if (msg?.type === 'SYF_DO_REPLAY') {
     replayLogAction(msg).then(sendResponse, () => sendResponse({ ok: false, error: 'relay-failed' }));
     return true; // async
+  }
+  if (msg?.type === 'SYF_TOAST') {
+    if (document.body) showToast(msg.message);
+    sendResponse({ ok: true });
+    return false;
   }
   if (msg?.type === 'SYF_HISTORY_DO') {
     if (msg.action === 'state') {

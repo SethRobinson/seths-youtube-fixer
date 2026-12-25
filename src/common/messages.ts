@@ -32,7 +32,10 @@ export type SyfMessage =
   | { type: 'SYF_WIPE'; mode: 'scan'; startMs: number; endMs: number; authUser?: string; pageId?: string }
   | { type: 'SYF_WIPE'; mode: 'delete'; startMs: number; endMs: number; tokens: string[]; authUser?: string; pageId?: string }
   | { type: 'SYF_WIPE'; mode: 'delete-token'; token: string; authUser?: string; pageId?: string }
+  | { type: 'SYF_FORGET_VIDEO'; videoId: string; authUser: string; pageId: string }
+  | { type: 'SYF_TOAST'; message: string }
   | { type: 'SYF_MA_SCAN'; startMs: number; endMs: number }
+  | { type: 'SYF_MA_FIND_VIDEO'; videoId: string }
   | { type: 'SYF_MA_DELETE'; startMs: number; endMs: number; tokens: string[] }
   | { type: 'SYF_OPEN_OPTIONS'; section?: 'comments' }
   | { type: 'SYF_OPEN_PAGE'; page: 'wipe'; minutes?: number; authUser?: string; pageId?: string }

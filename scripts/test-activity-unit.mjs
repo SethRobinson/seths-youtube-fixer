@@ -25,7 +25,7 @@ const row = (id, time = '2:41 PM', date = '20260701') =>
 
 function harness(rows) {
   let onMessage, onActivity;
-  const opens = [], posts = [], messages = [];
+  const opens = [], posts = [], messages = [], toasts = [];
   const location = new URL('https://myactivity.google.com/product/youtube');
   const { window, document } = parseHTML(`<html><head>${params}</head><body>${rows}</body></html>`);
   const event = { addListener() {}, removeListener() {} };
@@ -47,8 +47,9 @@ function harness(rows) {
       onInstalled: event, onStartup: event, onMessage: { addListener(fn) { onMessage = fn; } } },
     storage: { local: { async get() { return { 'syf.account': { id: 'old', authUser: '1', pageId: '12345' } }; } } },
     tabs: { onRemoved: event, onUpdated: event, async query() { return []; }, async remove() {},
-      async create({ url }) { opens.push(new URL(url)); location.href = url; return { id: opens.length }; },
+      async create({ url }) { options.onOpen?.(opens.length); opens.push(new URL(url)); location.href = url; return { id: opens.length }; },
       async sendMessage(_id, msg) {
+        if (msg.type === 'SYF_TOAST') { toasts.push([_id, msg.message]); return { ok: true }; }
         messages.push(msg);
         const result = await deliver(msg);
         if (options.disconnect && msg.type === 'SYF_MA_DELETE') throw Error('reply lost');
@@ -65,7 +66,9 @@ function harness(rows) {
     vm.runInNewContext(review, { ...context, document, location, chrome: { runtime: { sendMessage } } });
     return document;
   }
-  return { document, opens, posts, messages, options, deliver, openReview };
+  const forget = (videoId) => new Promise((resolve) => onMessage(
+    { type: 'SYF_FORGET_VIDEO', videoId, authUser: '2', pageId: '' }, { id: 'test', tab: { id: 77 } }, resolve));
+  return { document, opens, posts, messages, toasts, options, deliver, openReview, forget };
 }
 
 test('bulk deletion sends exactly the remaining reviewed items through the worker', async () => {
@@ -148,4 +151,60 @@ test('custom windows outside the 1–1440 minute range never start a scan', asyn
     assert.ok(page.querySelector('.error'));
   }
   assert.equal(h.messages.length, 0);
+});
+
+const wanted = 'abcdefghijk';
+const other = '01234567890';
+const card = (token, ...hrefs) => `<c-wiz data-token="${token}" data-date="20260101"><button></button>
+  ${hrefs.map((href) => `<a href="${href}">link</a>`).join('')}<span>2:41 PM</span></c-wiz>`;
+const watch = (id) => 'https://www.youtube.com/watch?v=' + id;
+async function finished(h) {
+  for (let i = 0; i < 50 && !h.toasts.some(([, text]) => /^(Forgotten|Nothing|Couldn)/.test(text)); i++) await settle();
+  return h.toasts.at(-1);
+}
+
+test('forgetting a video deletes every loaded entry for exactly that video, on the right account', async () => {
+  const h = harness(card('first', watch(wanted), 'https://www.youtube.com/channel/UC1', watch(wanted) + '&t=5') +
+    card('other', watch(other)) + card('bundle', watch(wanted), watch(other)) +
+    card('search', 'https://www.youtube.com/results?search_query=' + wanted) +
+    card('elsewhere', 'https://example.com/watch?v=' + wanted) + card('again', watch(wanted)));
+  assert.equal((await h.forget(wanted)).ok, true);
+  const [tab, text] = await finished(h);
+  assert.deepEqual(h.posts, ['first', 'again']);
+  assert.equal(tab, 77);
+  assert.match(text, /Removed 2 entries/);
+  assert.deepEqual(h.opens.map((url) => url.pathname + url.search), ['/product/youtube?authuser=2']);
+});
+
+test('forgetting retries only while Google has not listed the video, and never deletes something else', async () => {
+  const late = harness(card('other', watch(other)));
+  late.options.onOpen = (n) => { if (n === 1) late.document.body.innerHTML = card('late', watch(wanted)); };
+  await late.forget(wanted);
+  assert.match((await finished(late))[1], /Removed 1 entry/);
+  assert.deepEqual(late.posts, ['late']);
+
+  const never = harness(card('other', watch(other)));
+  await never.forget(wanted);
+  assert.match((await finished(never))[1], /Nothing was deleted/);
+  assert.equal(never.opens.length, 3);
+  assert.deepEqual(never.posts, []);
+
+  const empty = harness('');
+  await empty.forget(wanted);
+  assert.match((await finished(empty))[1], /no items/);
+  assert.equal(empty.opens.length, 1);
+});
+
+test('an unconfirmed forget is reported and never retried', async () => {
+  for (const options of [{ fail: 'one' }, { disconnect: true }]) {
+    const h = harness(card('one', watch(wanted)) + card('two', watch(other)));
+    Object.assign(h.options, options);
+    await h.forget(wanted);
+    assert.match((await finished(h))[1], /Couldn’t confirm/);
+    assert.deepEqual(h.posts, ['one']);
+    assert.equal(h.opens.length, 1);
+  }
+  const h = harness(card('one', watch(wanted)));
+  assert.equal((await h.forget('bad id')).ok, false);
+  assert.equal(h.opens.length, 0);
 });

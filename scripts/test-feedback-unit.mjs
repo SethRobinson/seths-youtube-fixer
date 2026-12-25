@@ -26,6 +26,8 @@ function toolbar(code, safari, { lookup = available, response = accepted, log = 
   const { document } = parseHTML(`<html><body>${mount}</body></html>`);
   document.cookie = 'SAPISID=fixture-cookie';
   const location = new URL(`https://${safari ? 'm' : 'www'}.youtube.com/watch?v=${first}`);
+  const visits = [];
+  location.assign = (url) => visits.push(url);
   const frames = [], messages = [], submissions = [], storageHandlers = [], listeners = {};
   const window = { addEventListener(name, fn) { listeners[name] = fn; },
     postMessage(m) { if (m.type === 'REQUEST_CONFIG') listeners.config?.(); } };
@@ -34,6 +36,7 @@ function toolbar(code, safari, { lookup = available, response = accepted, log = 
     runtime: { id: 'test', onMessage: { addListener(fn) { listeners.receive = fn; } },
       async sendMessage(message) {
         messages.push(message);
+        if (message.type === 'SYF_HISTORY') throw new Error('Extension context invalidated.');
         return message.type === 'SYF_LOOKUP' ? lookup(message) : { ok: true };
       } },
   };
@@ -50,7 +53,7 @@ function toolbar(code, safari, { lookup = available, response = accepted, log = 
   config(owner);
   listeners.config = () => config(live);
   return {
-    document, messages, submissions, location,
+    document, messages, submissions, location, visits, config,
     receive: (msg) => new Promise((resolve) => listeners.receive(msg, { id: 'test' }, resolve)),
     changed: (changes) => storageHandlers.forEach((fn) => fn(changes, 'local')),
     button: (action = 'nah') => document.querySelector(`[data-action="${action}"]`),
@@ -76,6 +79,47 @@ for (const safari of [false, true]) {
     await page.render();
     assert.equal(page.button().dataset.state, 'ready');
     assert.equal(page.button('hate-channel').dataset.state, 'ready');
+  });
+
+  test(`${browser} a failed history request restores the button`, async () => {
+    const page = runtime();
+    await page.render();
+    const button = page.button('pause-history');
+    button.click();
+    await settle();
+    assert.equal(button.disabled, false);
+    assert.equal(button.dataset.state, 'ready');
+    assert.match(button.textContent, /Pause history/);
+  });
+
+  test(`${browser} forgetting the current video names it, goes Home and refuses a changed video or unknown account`, async () => {
+    const page = runtime();
+    const forgets = () => page.messages.filter((m) => m.type === 'SYF_FORGET_VIDEO');
+    const open = () => {
+      page.button('wipe').click();
+      return page.document.querySelector('.syf-forget-video');
+    };
+    await page.render();
+    page.context(first);
+    await settle();
+    let section = open();
+    if (safari) return assert.equal(section.hasAttribute('hidden'), true);
+    assert.equal(section.hasAttribute('hidden'), false);
+    assert.match(section.textContent, new RegExp(first));
+    page.location.searchParams.set('v', second); // autoplay advanced behind the dialog
+    section.querySelector('button').click();
+    await settle();
+    assert.equal(forgets().length, 0);
+    page.config({ ...owner, accountId: '' });
+    open().querySelector('button').click();
+    await settle();
+    assert.equal(forgets().length, 0);
+    assert.deepEqual(page.visits, []);
+    page.config(owner);
+    open().querySelector('button').click();
+    await settle();
+    assert.deepEqual({ ...forgets()[0] }, { type: 'SYF_FORGET_VIDEO', videoId: second, authUser: '2', pageId: '123' });
+    assert.deepEqual(page.visits, ['https://www.youtube.com/']);
   });
 
   test(`${browser} feedback state survives toolbar replacement on the same video`, async () => {
