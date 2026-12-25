@@ -66,8 +66,8 @@ function harness(rows) {
     vm.runInNewContext(review, { ...context, document, location, chrome: { runtime: { sendMessage } } });
     return document;
   }
-  const forget = (videoId) => new Promise((resolve) => onMessage(
-    { type: 'SYF_FORGET_VIDEO', videoId, authUser: '2', pageId: '' }, { id: 'test', tab: { id: 77 } }, resolve));
+  const forget = (videoId, since = new Date(2026, 0, 1, 14, 41, 30).getTime()) => new Promise((resolve) => onMessage(
+    { type: 'SYF_FORGET_VIDEO', videoId, since, authUser: '2', pageId: '' }, { id: 'test', tab: { id: 77 } }, resolve));
   return { document, opens, posts, messages, toasts, options, deliver, openReview, forget };
 }
 
@@ -159,7 +159,7 @@ const card = (token, ...hrefs) => `<c-wiz data-token="${token}" data-date="20260
   ${hrefs.map((href) => `<a href="${href}">link</a>`).join('')}<span>2:41 PM</span></c-wiz>`;
 const watch = (id) => 'https://www.youtube.com/watch?v=' + id;
 async function finished(h) {
-  for (let i = 0; i < 50 && !h.toasts.some(([, text]) => /^(Forgotten|Nothing|Couldn)/.test(text)); i++) await settle();
+  for (let i = 0; i < 50 && !h.toasts.some(([, text]) => /^(Forgotten|Nothing|Couldn|Removed)/.test(text)); i++) await settle();
   return h.toasts.at(-1);
 }
 
@@ -193,6 +193,28 @@ test('forgetting retries only while Google has not listed the video, and never d
   await empty.forget(wanted);
   assert.match((await finished(empty))[1], /no items/);
   assert.equal(empty.opens.length, 1);
+});
+
+test('an older viewing never passes for the current one, and a submitted token is never sent twice', async () => {
+  const old = card('old', watch(wanted)).replace('2:41 PM', '9:00 AM');
+  const late = harness(old);
+  // The deleted card is still listed when the new viewing appears.
+  late.options.onOpen = (n) => { if (n === 1) late.document.body.innerHTML = old + card('new', watch(wanted)); };
+  await late.forget(wanted);
+  assert.match((await finished(late))[1], /^Forgotten. Removed 2 entries/);
+  assert.deepEqual(late.posts, ['old', 'new']);
+
+  const never = harness(old);
+  await never.forget(wanted);
+  assert.match((await finished(never))[1], /Removed 1 entry .* hasn’t listed this latest viewing/);
+  assert.deepEqual(never.posts, ['old']);
+  assert.equal(never.opens.length, 3);
+
+  const failed = harness(old);
+  failed.options.fail = 'new';
+  failed.options.onOpen = (n) => { if (n === 1) failed.document.body.innerHTML = card('new', watch(wanted)); };
+  await failed.forget(wanted);
+  assert.match((await finished(failed))[1], /Couldn’t confirm/);
 });
 
 test('an unconfirmed forget is reported and never retried', async () => {

@@ -15,7 +15,7 @@ import { ACTIONLOG_KEY, FEEDBACK_KEY, feedbackOwner, replayToken, type FeedbackO
 import { IS_SAFARI, youtubeOrigin } from '../common/platform';
 import { HOME_CHIP_SELECTOR, isMobileYouTube, watchMount, playerHost } from '../common/youtube-page';
 import { withTimeout } from '../common/async';
-import { showToast } from './toast';
+import { showToast, showToastWhenVisible } from './toast';
 import { PlaylistMemory } from './playlist-memory';
 import { mountMobileToolbar } from './mobile-toolbar';
 
@@ -58,7 +58,7 @@ const BUTTONS: BtnDef[] = [
   {
     action: 'wipe',
     label: 'Forget recent',
-    tip: 'Forget the current video, or review and delete recent YouTube activity.',
+    tip: IS_SAFARI ? 'Review and delete recent YouTube activity.' : 'Forget the current video, or review and delete recent YouTube activity.',
   },
   { action: 'find-comments', label: 'Find in comments', tip: 'Search all public comments and replies.' },
   {
@@ -87,6 +87,7 @@ const state: Record<FeedbackAction, ActionState> = { nah: {}, 'hate-channel': {}
 // Repeated player updates and toolbar replacements must respect a request in flight.
 const pendingFeedback = new Map<string, { label: string }>();
 let current: { videoId?: string; channelId?: string; channelName?: string; title?: string } = {};
+let watchSince = 0; // when this page first showed the current video
 let settings: SyfSettings = { ...DEFAULT_SETTINGS };
 let historyInfo: { token?: string | null; paused?: boolean | null; found?: boolean } = {};
 let commentSearchOpening = false;
@@ -1074,34 +1075,59 @@ async function onToggle(action: FeedbackAction): Promise<void> {
   await refreshAvailability();
 }
 
+// ytcfg belongs to the loaded document, and an account slot can be reused after a
+// sign-out in another tab. Ask YouTube who this session is now.
+async function isStillSignedInAs(owner: FeedbackOwner): Promise<boolean> {
+  try {
+    const res = await fetch(youtubeHomeUrl(), { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return false;
+    const html = await res.text();
+    return html.match(/"DATASYNC_ID":"([^"]+)"/)?.[1] === owner.accountId &&
+      html.match(/"SESSION_INDEX":"?(\d+)/)?.[1] === owner.authUser;
+  } catch {
+    return false;
+  }
+}
+
+function youtubeHomeUrl(): string {
+  const home = new URL('/', YT_ORIGIN);
+  const slot = new URL(location.href).searchParams.get('authuser');
+  if (slot && /^\d+$/.test(slot)) home.searchParams.set('authuser', slot);
+  return home.href;
+}
+
 async function forgetThisVideo(videoId: string): Promise<void> {
   // The dialog can stay open while autoplay moves on. Never forget a different video.
-  if (videoId !== getVideoId()) {
+  const changed = () => {
+    if (videoId === getVideoId()) return false;
     showToast('The video changed. Open Forget recent again to forget this one.');
-    return;
-  }
+    return true;
+  };
+  if (changed()) return;
   // There is no review step, so require a known account rather than guessing slot 0.
   const owner = feedbackOwner(ytConfig);
   if (!owner) {
     showToast('Couldn’t tell which YouTube account is active. Check that you’re signed in, reload the page and try again.');
     return;
   }
+  showToast('Forgetting this video…');
+  if (!await isStillSignedInAs(owner)) {
+    showToast('Nothing was deleted: couldn’t confirm which account is signed in. Reload the page and try again.');
+    return;
+  }
+  if (changed()) return;
   try {
     const result = await chrome.runtime.sendMessage({
-      type: 'SYF_FORGET_VIDEO', videoId, authUser: owner.authUser, pageId: owner.pageId,
+      type: 'SYF_FORGET_VIDEO', videoId, since: watchSince, authUser: owner.authUser, pageId: owner.pageId,
     } satisfies SyfMessage);
     if (!result?.ok) throw new Error('not started');
   } catch {
     if (!notifyIfContextLost()) showToast('Couldn’t start forgetting this video. Please try again.');
     return;
   }
-  showToast('Forgetting this video…');
   playerHost()?.querySelector('video')?.pause();
   // A full load, not an SPA hop, so playback ends instead of moving to the miniplayer.
-  const home = new URL('/', YT_ORIGIN);
-  const slot = new URL(location.href).searchParams.get('authuser');
-  if (slot && /^\d+$/.test(slot)) home.searchParams.set('authuser', slot);
-  location.assign(home.href);
+  location.assign(youtubeHomeUrl());
 }
 
 function openWipePresets(): void {
@@ -1306,6 +1332,7 @@ function syncWatchVideo(videoId: string | null): void {
   if ((current.videoId ?? null) === videoId) return;
   closeThumbnailOverlay(false);
   current = videoId ? { videoId } : {};
+  watchSince = Date.now();
   // Never carry an actionable token across a route change, even during a slow lookup.
   clearAvailability();
 }
@@ -1515,7 +1542,7 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, _sender, sendResponse) =>
     return true; // async
   }
   if (msg?.type === 'SYF_TOAST') {
-    if (document.body) showToast(msg.message);
+    showToastWhenVisible(msg.message);
     sendResponse({ ok: true });
     return false;
   }

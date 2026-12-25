@@ -26,7 +26,7 @@ function toolbar(code, safari, { lookup = available, response = accepted, log = 
   const { document } = parseHTML(`<html><body>${mount}</body></html>`);
   document.cookie = 'SAPISID=fixture-cookie';
   const location = new URL(`https://${safari ? 'm' : 'www'}.youtube.com/watch?v=${first}`);
-  const visits = [];
+  const visits = [], session = { html: `"DATASYNC_ID":"${owner.accountId}","SESSION_INDEX":"${owner.authUser}"` };
   location.assign = (url) => visits.push(url);
   const frames = [], messages = [], submissions = [], storageHandlers = [], listeners = {};
   const window = { addEventListener(name, fn) { listeners[name] = fn; },
@@ -46,14 +46,16 @@ function toolbar(code, safari, { lookup = available, response = accepted, log = 
     requestAnimationFrame: (fn) => frames.push(fn),
     setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {},
     crypto: { subtle: { async digest() { return new ArrayBuffer(20); } } },
-    async fetch(_url, init) { submissions.push(...JSON.parse(init.body).feedbackTokens); return response; },
+    AbortSignal, async fetch(url, init) {
+      if (new URL(url).pathname === '/') return { ok: true, text: async () => { session.reading?.(); return session.html; } };
+      submissions.push(...JSON.parse(init.body).feedbackTokens); return response; },
   });
   const bridge = (type, fields) => listeners.message({ source: window, data: { __syf: true, dir: 'from-page', type, ...fields } });
   const config = (account) => bridge('YT_CONFIG', { apiKey: 'fixture-key', context: {}, ...account });
   config(owner);
   listeners.config = () => config(live);
   return {
-    document, messages, submissions, location, visits, config,
+    document, messages, submissions, location, visits, config, session,
     receive: (msg) => new Promise((resolve) => listeners.receive(msg, { id: 'test' }, resolve)),
     changed: (changes) => storageHandlers.forEach((fn) => fn(changes, 'local')),
     button: (action = 'nah') => document.querySelector(`[data-action="${action}"]`),
@@ -79,6 +81,20 @@ for (const safari of [false, true]) {
     await page.render();
     assert.equal(page.button().dataset.state, 'ready');
     assert.equal(page.button('hate-channel').dataset.state, 'ready');
+  });
+
+  test(`${browser} a background result waits for a hidden tab and shows only the latest message`, async () => {
+    const page = runtime();
+    const toast = () => page.document.getElementById('syf-toast')?.textContent;
+    let hidden = true;
+    Object.defineProperty(page.document, 'hidden', { get: () => hidden });
+    for (const message of ['Waiting', 'Finished']) assert.equal((await page.receive({ type: 'SYF_TOAST', message })).ok, true);
+    assert.equal(toast(), undefined);
+    hidden = false;
+    page.document.dispatchEvent(new page.document.defaultView.Event('visibilitychange'));
+    assert.equal(toast(), 'Finished');
+    await page.receive({ type: 'SYF_TOAST', message: 'Now' });
+    assert.equal(toast(), 'Now');
   });
 
   test(`${browser} a failed history request restores the button`, async () => {
@@ -114,11 +130,27 @@ for (const safari of [false, true]) {
     open().querySelector('button').click();
     await settle();
     assert.equal(forgets().length, 0);
-    assert.deepEqual(page.visits, []);
     page.config(owner);
+    const signedIn = page.session.html;
+    for (const html of ['', signedIn.replace(owner.accountId, 'other'), signedIn.replace('"2"', '"0"')]) {
+      page.session.html = html; // signed out, or another account took over this session
+      open().querySelector('button').click();
+      await settle();
+      assert.match(page.document.getElementById('syf-toast').textContent, /Nothing was deleted/);
+    }
+    page.session.html = signedIn;
+    page.session.reading = () => page.location.searchParams.set('v', first); // autoplay during the check
     open().querySelector('button').click();
     await settle();
-    assert.deepEqual({ ...forgets()[0] }, { type: 'SYF_FORGET_VIDEO', videoId: second, authUser: '2', pageId: '123' });
+    assert.equal(forgets().length, 0);
+    assert.deepEqual(page.visits, []);
+    page.session.reading = undefined;
+    page.location.searchParams.set('v', second);
+    open().querySelector('button').click();
+    await settle();
+    const { since, ...request } = forgets()[0];
+    assert.ok(Math.abs(Date.now() - since) < 60_000);
+    assert.deepEqual(request, { type: 'SYF_FORGET_VIDEO', videoId: second, authUser: '2', pageId: '123' });
     assert.deepEqual(page.visits, ['https://www.youtube.com/']);
   });
 

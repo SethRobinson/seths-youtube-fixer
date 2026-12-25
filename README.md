@@ -44,7 +44,7 @@ One click sends YouTube's **real** "Don't recommend channel" signal for the crea
 
 Review YouTube watch and search activity from the last 15, 30, 60, or 120 minutes, or choose a custom window. **Only the items shown in your review can be deleted.** The review covers the entries Google My Activity has loaded. New items that appear later stay untouched.
 
-On a video page in Chrome or Brave, **Forget I watched this video** takes you to YouTube Home and deletes that video's recent entries from your activity. It runs right away with no review step, and a message on Home tells you whether it worked.
+On a video page in Chrome or Brave, **Forget I watched this video** takes you to YouTube Home and deletes that video's recent entries from your activity. It runs right away with no review step, and a message on Home tells you whether it worked. Keep that tab open until the message appears.
 
 ### Pause history
 

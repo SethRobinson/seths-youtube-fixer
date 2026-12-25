@@ -23,6 +23,7 @@ import {
   QUOTA_KEY,
   DEFAULT_DAILY_QUOTA,
   type SyfMessage,
+  type WipeItem,
   type SyfSettings,
   type HistoryResult,
   type CsComment,
@@ -498,9 +499,11 @@ async function handleWipe(msg: WipeRequest): Promise<any> {
 // "Forget I watched this video": the click names one video, so there is no review
 // step. Only cards that link to exactly that video ID are deleted. The watch page
 // goes Home first, so YouTube's final playback report lands before we look.
-type ForgetResult = { status: 'deleted'; count: number } | { status: 'missing' | 'unloaded' | 'failed' };
+type ForgetResult = { status: 'deleted'; count: number; newest: number } | { status: 'missing' | 'unloaded' | 'failed' };
 
-async function forgetVideoOnce(videoId: string, url: string): Promise<ForgetResult> {
+// `submitted` holds every token already sent. My Activity can keep listing a deleted
+// card for a while, and an attempted delete must never be repeated.
+async function forgetVideoOnce(videoId: string, url: string, submitted: Set<string>): Promise<ForgetResult> {
   let tabId: number | undefined;
   try {
     const tab = await chrome.tabs.create({ url, active: false });
@@ -509,11 +512,15 @@ async function forgetVideoOnce(videoId: string, url: string): Promise<ForgetResu
     await delay(5000); // let the SPA render the activity list
     const found = await sendToTab(tabId, { type: 'SYF_MA_FIND_VIDEO', videoId });
     if (!found?.ok) return { status: 'failed' };
-    if (!found.matched.length) return { status: found.loaded ? 'missing' : 'unloaded' };
-    const tokens = found.matched.map((item: { token?: string }) => item.token ?? '');
+    const items = (found.matched as WipeItem[]).filter((item) => item.token && !submitted.has(item.token));
+    if (!items.length) return { status: found.loaded ? 'missing' : 'unloaded' };
+    const tokens = items.map((item) => item.token!);
+    for (const token of tokens) submitted.add(token);
     // One attempt only: a lost reply doesn't mean the delete failed.
     const res = await sendToTab(tabId, { type: 'SYF_MA_DELETE', startMs: 0, endMs: 0, tokens }, 1);
-    return res?.ok && res.deleted === tokens.length ? { status: 'deleted', count: tokens.length } : { status: 'failed' };
+    return res?.ok && res.deleted === tokens.length
+      ? { status: 'deleted', count: tokens.length, newest: Math.max(...items.map((item) => item.ms)) }
+      : { status: 'failed' };
   } catch {
     return { status: 'failed' };
   } finally {
@@ -521,21 +528,33 @@ async function forgetVideoOnce(videoId: string, url: string): Promise<ForgetResu
   }
 }
 
-async function forgetVideo(videoId: string, authUser: string, pageId: string, notifyTab?: number): Promise<void> {
+async function forgetVideo(videoId: string, since: number, authUser: string, pageId: string, notifyTab?: number): Promise<void> {
   const notify = async (message: string) => {
     if (notifyTab !== undefined) await sendToTab(notifyTab, { type: 'SYF_TOAST', message }).catch(() => {});
   };
   const url = accountUrl(MA_URL, normalizeAuthUser(authUser), normalizePageId(pageId));
-  let result = await forgetVideoOnce(videoId, url);
-  // Google can take a little while to list a video that was only just started.
-  for (let retry = 0; retry < 2 && result.status === 'missing'; retry++) {
-    if (!retry) await notify('Waiting for Google to list that video in your activity…');
-    await delay(10_000);
-    result = await forgetVideoOnce(videoId, url);
+  // Google can take a little while to list a video that was only just started. An
+  // older viewing of the same video doesn't prove this one was listed, so keep
+  // looking until an entry from this viewing is gone. Times are minute-precision.
+  const submitted = new Set<string>();
+  let count = 0;
+  let listed = false;
+  let result: ForgetResult = { status: 'missing' };
+  for (let look = 0; look < 3 && !listed; look++) {
+    if (look === 1) await notify('Waiting for Google to list that video in your activity…');
+    if (look) await delay(10_000);
+    result = await forgetVideoOnce(videoId, url, submitted);
+    if (result.status === 'deleted') {
+      count += result.count;
+      listed = result.newest >= since - 120_000;
+    } else if (result.status !== 'missing') break;
   }
+  const removed = `${count} ${count === 1 ? 'entry' : 'entries'}`;
   await notify(
-    result.status === 'deleted'
-      ? `Forgotten. Removed ${result.count} ${result.count === 1 ? 'entry' : 'entries'} for that video from your YouTube activity.`
+    listed
+      ? `Forgotten. Removed ${removed} for that video from your YouTube activity.`
+      : count && result.status !== 'failed'
+        ? `Removed ${removed} for that video, but Google hasn’t listed this latest viewing yet. Check Forget recent in a few minutes.`
       : result.status === 'missing'
         ? 'Nothing was deleted: that video isn’t in your recent YouTube activity. Google may not have listed it yet, or watch history may be paused. Try Forget recent in a few minutes.'
         : result.status === 'unloaded'
@@ -813,13 +832,13 @@ chrome.runtime.onMessage.addListener((msg: SyfMessage, sender, sendResponse) => 
       return true;
 
     case 'SYF_FORGET_VIDEO':
-      if (IS_SAFARI || !isVideoId(msg.videoId)) {
+      if (IS_SAFARI || !isVideoId(msg.videoId) || !Number.isFinite(msg.since)) {
         sendResponse({ ok: false });
         return false;
       }
       // Reply first: the page leaves for Home while the deletion runs here.
       sendResponse({ ok: true });
-      void forgetVideo(msg.videoId, msg.authUser, msg.pageId, sender.tab?.id);
+      void forgetVideo(msg.videoId, msg.since, msg.authUser, msg.pageId, sender.tab?.id);
       return false;
 
     case 'SYF_OPEN_OPTIONS':
