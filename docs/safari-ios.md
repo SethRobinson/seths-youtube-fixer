@@ -1,6 +1,6 @@
 # Safari on iPhone and iPad
 
-Version **1.00** (package **1.0.0**) shares TypeScript with Chromium and includes an iOS
+Version **1.01** (package **1.0.1**) shares TypeScript with Chromium and includes an iOS
 Safari Web Extension wrapper. Personal use is the initial target. Enable website
 access in Safari; this extension cannot modify the native YouTube app.
 

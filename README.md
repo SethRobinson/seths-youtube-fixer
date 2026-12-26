@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/7ddd8e54-064c-4df8-8315-2994c1223ea1
 
 </div>
 
-**Version 1.00** is a free extension for Chrome and Brave on PC. No separate account or tracking.
+**Version 1.01** is a free extension for Chrome and Brave on PC. No separate account or tracking.
 
 You can also use it in **Safari on iPhone and iPad**. It isn’t in the App Store.
 You’ll need to [build and install it yourself with Xcode](docs/safari-ios.md).
